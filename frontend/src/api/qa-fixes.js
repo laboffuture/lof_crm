@@ -61,50 +61,49 @@ var liveText = function (k, live, mock) {
   return modeOf(k) === 'live' ? live : mock;
 };
 function deSim(h) {
-  return h
-    .replace(/<span class="sim">Simulated<\/span>/g, '')
-    .replace(/\s?\((?:simulated|Simulated)[^)<]*\)/g, '')
-    .replace(/Send \(simulated\)/g, 'Send')
-    .replace(/Enabled – simulated/g, 'Enabled')
-    .replace(/ · integration <span class="badge warn">not connected – simulated<\/span>/g, '')
-    .replace(
-      /WhatsApp Business is not connected – messages are recorded as simulated\./g,
-      liveText(
-        'whatsapp',
-        'Messages are sent through WhatsApp Business.',
-        'WhatsApp is in mock mode – messages are logged but not delivered.',
-      ),
-    )
-    .replace(
-      /Telephony \(([^)]*)\) is not connected\. Entries marked Simulated were created in this prototype; seeded calls are sample data\./g,
-      liveText(
-        'exotel',
-        'Calls are logged automatically from Exotel; add the outcome on the lead.',
-        'Exotel is in mock mode – log calls manually.',
-      ),
-    )
-    .replace(
-      /Payment gateway is not connected\. The payment is recorded manually and marked simulated\./g,
-      'Record the payment taken at the counter. For online payment, finish the enrolment and use Payments → Send payment link.',
-    )
-    .replace(
-      /WhatsApp and email providers are not connected; sending is simulated\./g,
-      'Messages are sent by WhatsApp Business and e-mail when those integrations are live (Settings → Testing console).',
-    )
-    .replace(/Status: <span class="badge warn">[^<]*<\/span>/g, '')
-    .replace(/Outcomes that record a call are logged as simulated\./g, 'The outcome is saved on the lead’s call log.')
-    .replace(
-      /Simulates the parent answering the WhatsApp availability request \(WhatsApp is not connected\)\./g,
-      'Record the time the parent asked for.',
-    )
-    .replace(
-      /Calendar sync \(Google\/Outlook\) is a configurable placeholder and is not connected\. /g,
-      liveText('gcal', 'Scheduled calls are added to the team’s Google Calendar. ', ''),
-    )
-    .replace(
-      /Downloads are disabled inside the prototype viewer, so the export is shown here\./g,
-      'Copy the export below into a spreadsheet.',
-    );
+  return (
+    h
+      .replace(/<span class="sim">Simulated<\/span>/g, '')
+      .replace(/\s?\((?:simulated|Simulated)[^)<]*\)/g, '')
+      .replace(/Send \(simulated\)/g, 'Send')
+      .replace(/Enabled – simulated/g, 'Enabled')
+      .replace(/ · integration <span class="badge warn">not connected – simulated<\/span>/g, '')
+      .replace(
+        /WhatsApp Business is not connected – messages are recorded as simulated\./g,
+        liveText(
+          'whatsapp',
+          'Messages are sent through WhatsApp Business.',
+          'WhatsApp is in mock mode – messages are logged but not delivered.',
+        ),
+      )
+      // Call logs: no telephony status banner (live/mock status is in Settings → Testing console)
+      .replace(
+        /<div class="banner">(?:(?!<\/?div)[\s\S])*?Telephony \([^)]*\) is not connected\. Entries marked Simulated were created in this prototype; seeded calls are sample data\.<\/div>/g,
+        '',
+      )
+      .replace(
+        /Payment gateway is not connected\. The payment is recorded manually and marked simulated\./g,
+        'Record the payment taken at the counter. For online payment, finish the enrolment and use Payments → Send payment link.',
+      )
+      .replace(
+        /WhatsApp and email providers are not connected; sending is simulated\./g,
+        'Messages are sent by WhatsApp Business and e-mail when those integrations are live (Settings → Testing console).',
+      )
+      .replace(/Status: <span class="badge warn">[^<]*<\/span>/g, '')
+      .replace(/Outcomes that record a call are logged as simulated\./g, 'The outcome is saved on the lead’s call log.')
+      .replace(
+        /Simulates the parent answering the WhatsApp availability request \(WhatsApp is not connected\)\./g,
+        'Record the time the parent asked for.',
+      )
+      .replace(
+        /Calendar sync \(Google\/Outlook\) is a configurable placeholder and is not connected\. /g,
+        liveText('gcal', 'Scheduled calls are added to the team’s Google Calendar. ', ''),
+      )
+      .replace(
+        /Downloads are disabled inside the prototype viewer, so the export is shown here\./g,
+        'Copy the export below into a spreadsheet.',
+      )
+  );
 }
 var _shell = window.shell;
 window.shell = function () {

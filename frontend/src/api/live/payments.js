@@ -4,14 +4,7 @@ var _payCollect = PAGES.payCollect;
 var creatingPaymentLink = false;
 PAGES.payCollect = function (rt) {
   var h = _payCollect(rt);
-  h = h.replace(
-    /<div class="banner">[\s\S]*?<\/div>/,
-    '<div class="banner">' +
-      ic('wallet') +
-      '<span>Record received counter payments or send an Easebuzz payment link. Verified online payments are recorded automatically with a receipt.' +
-      (modeOf('easebuzz') === 'live' ? '' : ' Connect Easebuzz in Settings to create links.') +
-      ' INR checkout is available. AED checkout requires Easebuzz multicurrency setup.</span></div>',
-  );
+  h = h.replace(/<div class="banner">[\s\S]*?<\/div>/, ''); // no info banner on Collect payment
   if (S.payPick) {
     const sandboxOnly = usesUatSandboxCheckout(enrById(S.payPick));
     h = h.replace(

@@ -207,7 +207,9 @@ body { font-family: var(--f-body); font-size: 14px; line-height: 1.5; -webkit-fo
 .shell .f>label, .modal .f>label { font-size: 12px; font-weight: 600; color: var(--text-2) }
 
 /* ---------- Section tabs and segmented controls ---------- */
-.shell .tabs { background: transparent; border-bottom: 1px solid var(--line); gap: 4px; margin-bottom: 16px }
+/* Section tabs stay pinned while the page scrolls: solid page-coloured background so rows never show through, and
+   stuck flush to the top of the scroll area (top = minus the content padding) so nothing peeks out above them */
+.shell .tabs { position: sticky; top: -22px; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); gap: 4px; margin-bottom: 16px }
 .shell .tabs a { padding: 10px 14px; font-weight: 500; color: var(--muted); border-bottom: 2px solid transparent; transition: color .2s, border-color .2s }
 .shell .tabs a:hover { color: var(--fg) }
 .shell .tabs a.on { color: var(--navy); font-weight: 650; border-bottom-color: var(--lof-red) }
@@ -268,7 +270,7 @@ body { font-family: var(--f-body); font-size: 14px; line-height: 1.5; -webkit-fo
   background: var(--lof-navy); opacity: .03; -webkit-mask: var(--mark) center / contain no-repeat; mask: var(--mark) center / contain no-repeat }
 :root[data-theme="dark"] .shell .main::after { background: #8EB1F2; opacity: .04 }
 .shell .content { position: relative; z-index: 1 }
-@media (max-width:900px) { .shell .main::after { width: 160px; height: 172px; right: 16px; bottom: 16px } .shell .content { padding: 16px 14px 40px } .shell .top { padding: 0 12px } }
+@media (max-width:900px) { .shell .main::after { width: 160px; height: 172px; right: 16px; bottom: 16px } .shell .content { padding: 16px 14px 40px } .shell .tabs { top: -16px } .shell .top { padding: 0 12px } }
 @media (max-width:760px) { .shell .top { gap: 6px; padding: 0 10px } .shell .iconbtn { width: 36px; height: 36px } .shell .avatar { width: 30px; height: 30px }
   .shell .top .btn.sm { padding: 6px 9px } .shell .top .pm .btn.ghost { padding: 3px 2px !important } }
 

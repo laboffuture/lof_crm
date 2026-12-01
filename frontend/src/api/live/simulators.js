@@ -3,24 +3,10 @@ var modeOf = function (k) {
   return (SERVER.integrations || {})[k] || 'mock';
 };
 
+// The dashboard no longer shows the "Connected to the LOF server … mock mode" banner;
+// each integration's live/mock status is in Settings → Testing console.
 window.simBanner = function () {
-  var mock = Object.keys(SERVER.integrations || {}).filter(function (k) {
-    return modeOf(k) !== 'live';
-  });
-  if (!mock.length) return '';
-  return (
-    '<div class="banner">' +
-    ic('alert') +
-    '<span>Connected to the LOF server' +
-    (SERVER.env && SERVER.env !== 'production' ? ' (' + esc(SERVER.env) + ')' : '') +
-    '. Running in <b>mock mode</b>: ' +
-    mock
-      .map(function (k) {
-        return INTEG_LABEL[k];
-      })
-      .join(', ') +
-    '. Live status: Settings → Testing console.</span></div>'
-  );
+  return '';
 };
 
 window.addPay = function (st, e, amt, method, ref, date, by) {
@@ -51,7 +37,10 @@ window.addPay = function (st, e, amt, method, ref, date, by) {
 window.runSync = function (id) {
   var m = lmsCallById(id);
   if (!m) return;
-  if ((snap.ms?.has(id) || S.checkoutLms?.some(({ call }) => call.id === id)) && ['Failed', 'Retry Required', 'Awaiting Setup'].includes(m.status)) {
+  if (
+    (snap.ms?.has(id) || S.checkoutLms?.some(({ call }) => call.id === id)) &&
+    ['Failed', 'Retry Required', 'Awaiting Setup'].includes(m.status)
+  ) {
     req('POST', '/lms/calls/' + encodeURIComponent(id) + '/retry')
       .then(function (result) {
         mergeDocs([{ coll: 'ms', doc: result }]);
@@ -74,8 +63,13 @@ var lmsPolls = new Map();
 function logLmsCallChange(call, previousJson) {
   if (!canLogEnrolment()) return;
   const previous = previousJson ? JSON.parse(previousJson) : null;
-  if (previous?.status === call.status && previous.attempts === call.attempts &&
-    previous.requestUrl === call.requestUrl && Boolean(previous.payload) === Boolean(call.payload)) return;
+  if (
+    previous?.status === call.status &&
+    previous.attempts === call.attempts &&
+    previous.requestUrl === call.requestUrl &&
+    Boolean(previous.payload) === Boolean(call.payload)
+  )
+    return;
 
   const details = {
     orderReference: call.enr,
@@ -96,10 +90,19 @@ function logLmsCallChange(call, previousJson) {
         track,
         credits: Array.isArray(credits) ? [...credits] : [],
       })),
-      fieldsPresent: Object.fromEntries([
-        'student_first_name', 'student_last_name', 'student_email', 'student_phone', 'student_dob',
-        'parent_id', 'parent_name', 'parent_email', 'parent_phone',
-      ].map((name) => [name, Boolean(String(payload[name] ?? '').trim())])),
+      fieldsPresent: Object.fromEntries(
+        [
+          'student_first_name',
+          'student_last_name',
+          'student_email',
+          'student_phone',
+          'student_dob',
+          'parent_id',
+          'parent_name',
+          'parent_email',
+          'parent_phone',
+        ].map((name) => [name, Boolean(String(payload[name] ?? '').trim())]),
+      ),
     };
   } else if (call.requestUrl && call.op === 'cancel') {
     details.request = { reference: call.enr };
@@ -116,8 +119,11 @@ function logLmsCallChange(call, previousJson) {
     };
   }
   if (call.lastErrorCode) details.errorCode = call.lastErrorCode;
-  enrolmentConsoleLog('LMS ' + details.operation + ' ' + call.status.toLowerCase(), details,
-    ['Failed', 'Retry Required', 'Awaiting Setup', 'Warnings'].includes(call.status));
+  enrolmentConsoleLog(
+    'LMS ' + details.operation + ' ' + call.status.toLowerCase(),
+    details,
+    ['Failed', 'Retry Required', 'Awaiting Setup', 'Warnings'].includes(call.status),
+  );
 }
 
 function showLmsResult(m) {
@@ -147,7 +153,9 @@ function stopLmsPolling(id) {
 }
 function watchLmsCall(m, waitForPayment = false) {
   var id = m.id;
-  const pending = (status) => status === 'Pending' || status === 'Processing' ||
+  const pending = (status) =>
+    status === 'Pending' ||
+    status === 'Processing' ||
     ((waitForPayment || lmsPolls.get(id)?.waitForPayment) && status === 'Awaiting Payment');
   if (!pending(m.status)) {
     stopLmsPolling(id);
