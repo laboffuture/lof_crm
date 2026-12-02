@@ -94,8 +94,13 @@ export async function prepareLmsOrder(
   )
     return;
   if (!student) throw new LmsError('Select a registered student before taking payment.');
-  if (!e.lmsAccess && (!cfg.lms?.confirmed || !mapping))
-    throw new LmsError('Confirm the exact package and branch codes in LMS Integration before taking payment.');
+  if (!e.lmsAccess && (!cfg.lms?.confirmed || !mapping)) {
+    // UAT sandbox test orders need confirmed codes. Ordinary enrolments and payments go ahead: the LMS order is
+    // held at delivery as "Not sent – missing …" until the package/branch codes are set in LMS Integration.
+    if (e.uatFlow || e.uatCheckout || e.sandboxSource)
+      throw new LmsError('Confirm the exact package and branch codes in LMS Integration before taking payment.');
+    return undefined;
+  }
   const payload = lmsEnrolPayload(e, student, program, cfg.lms);
   const missing = lmsPayloadProblems(payload, e, student);
   if (missing.length) {

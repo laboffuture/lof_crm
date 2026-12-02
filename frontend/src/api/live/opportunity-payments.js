@@ -141,6 +141,21 @@ ACT.oppPayLink = function (d) {
   if (S.paymentSandbox) return;
   ACT.enrollOpp({ ...d, viaLink: true });
 };
+// Why the wizard cannot take an online payment link here ('' = it can)
+function wizOnlineBlocked(w) {
+  if (!w || !w.opp) return 'Online payment links are created from an Opportunity – start the enrolment from one';
+  if (S.paymentSandbox) return 'Easebuzz is in test mode – online links cannot be sent to parents';
+  if (!canShareLink()) return 'Your role cannot share payment links';
+  return '';
+}
+// Step 2 "Payment via": Offline = counter payment in step 3; Online = payment link in step 3
+CHG.wizVia = function (el) {
+  if (!S.wiz) return;
+  var online = el.value === 'online';
+  if (online && wizOnlineBlocked(S.wiz)) return render();
+  S.wiz.viaLink = online;
+  render();
+};
 // Enrolment wizard, counter payment step → switch to payment-link mode in place
 ACT.wizToLink = function () {
   if (!S.wiz || !S.wiz.opp || S.paymentSandbox || !canShareLink()) return;
@@ -171,6 +186,47 @@ var _wizPage = PAGES.wizard;
 PAGES.wizard = function (rt) {
   var h = _wizPage(rt),
     w = S.wiz;
+  if (w && w.step === 2) {
+    // Step 2: "Payment via" – Offline (counter payment in step 3) or Online (payment link in step 3)
+    var why = wizOnlineBlocked(w);
+    var radio = function (v, label, sub, on, off) {
+      return (
+        '<label style="display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:8px;cursor:' +
+        (off ? 'not-allowed;opacity:.6' : 'pointer') +
+        ';flex:1;min-width:220px"><input type="radio" name="payVia" value="' +
+        v +
+        '" data-change="wizVia"' +
+        (on ? ' checked' : '') +
+        (off ? ' disabled' : '') +
+        ' style="margin-top:3px"><span><b>' +
+        label +
+        '</b><br><span class="muted xs">' +
+        sub +
+        '</span></span></label>'
+      );
+    };
+    var via =
+      '<div class="sec">Payment via</div><div class="row" style="gap:10px;flex-wrap:wrap;margin-bottom:4px">' +
+      radio(
+        'offline',
+        '1. Offline',
+        'Cash, card or bank transfer recorded at the counter in the next step',
+        !w.viaLink,
+        false,
+      ) +
+      radio(
+        'online',
+        '2. Online',
+        why ? esc(why) : 'Send a payment link – the student is enrolled automatically when the parent pays',
+        !!w.viaLink,
+        !!why,
+      ) +
+      '</div>';
+    h = h.replace(
+      /(<p class="muted sm">(?:Student ID will be generated|Existing Student ID)[\s\S]*?<\/p>)/,
+      '$1' + via,
+    );
+  }
   if (w && !w.viaLink && w.step === 3) {
     // Counter payment step: instead of the "use Payments → Send payment link" message, offer the link right here
     // (same wizard, switched to payment-link mode; everything filled in so far is kept)
