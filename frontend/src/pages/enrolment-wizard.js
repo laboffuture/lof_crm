@@ -110,7 +110,7 @@ PAGES.wizard = (rt) => {
     } else
       body =
         link +
-        `<form id="wf1" data-submit="wizStep1"><div id="dupbox"></div><div class="fgrid"><div class="sec">Student</div>${F('First name', 'first', { v: d.first, req: 1 })}${F('Last name', 'last', { v: d.last, req: 1 })}${F('Date of birth', 'dob', { t: 'date', v: d.dob, req: 1, help: 'Age is calculated automatically.' })}${F('Gender', 'gender', { opts: ['Female', 'Male', 'Other'], v: d.gender || 'Female' })}${F('Nationality', 'nat', { v: d.nat })}${F('Student e-mail', 'semail', { t: 'email', v: d.semail, help: 'Optional. Used for LMS delivery – the student’s own LMS account email, different from the parent’s.' })}${F('Student mobile', 'smob', { v: d.smob, help: 'Optional, with country code.' })}${F('School', 'school', { v: d.school })}${F('Grade', 'grade', { v: d.grade })}${F('Curriculum / board', 'curr', { v: d.curr })}${F('Address', 'address', { v: d.address, full: 1 })}<div class="sec">Parent / guardian</div>${F('Name', 'pname', { v: d.pname, req: 1 })}${F('Relationship', 'prel', { opts: ['Father', 'Mother', 'Legal Guardian'], v: d.prel })}${F('Mobile', 'pmob', { v: d.pmob, req: 1, chg: 'wizDup' })}${F('Email', 'pemail', { t: 'email', v: d.pemail, req: 1, chg: 'wizDup' })}${F('Profession', 'pjob', { v: d.pjob })}</div></form>`;
+        `<form id="wf1" data-submit="wizStep1"><div id="dupbox"></div><div class="fgrid"><div class="sec">Student</div>${F('First name', 'first', { v: d.first, req: 1 })}${F('Last name', 'last', { v: d.last, req: 1 })}${F('Date of birth', 'dob', { t: 'date', v: d.dob, req: 1, help: 'Age is calculated automatically.' })}${F('Gender', 'gender', { opts: ['Female', 'Male', 'Other'], v: d.gender || 'Female' })}${F('Nationality', 'nat', { v: d.nat })}${F('Student e-mail', 'semail', { t: 'email', v: d.semail, help: 'Required for LMS delivery. Use the student’s LMS account email, different from the parent’s.' })}${F('Student mobile', 'smob', { v: d.smob, help: 'Optional, with country code.' })}${F('School', 'school', { v: d.school })}${F('Grade', 'grade', { v: d.grade })}${F('Curriculum / board', 'curr', { v: d.curr })}${F('Address', 'address', { v: d.address, full: 1 })}<div class="sec">Parent / guardian</div>${F('Name', 'pname', { v: d.pname, req: 1 })}${F('Relationship', 'prel', { opts: ['Father', 'Mother', 'Legal Guardian'], v: d.prel })}${F('Mobile', 'pmob', { v: d.pmob, req: 1, chg: 'wizDup' })}${F('Email', 'pemail', { t: 'email', v: d.pemail, req: 1, chg: 'wizDup' })}${F('Profession', 'pjob', { v: d.pjob })}</div></form>`;
   }
   if (w.step === 2) {
     const stu = w.stu ? stuById(w.stu) : null;
@@ -337,13 +337,12 @@ SUB.wizStep1 = (d, f) => {
   if (S.cfg?.integ?.lms?.on) {
     const semail = String(d.semail || '').trim();
     const intl = /^\+[1-9][\d\s()-]{6,19}$/;
-    // Student e-mail is optional here; when given it must be valid and differ from the parent's
-    if (semail && !/^\S+@\S+\.\S+$/.test(semail)) {
-      setErr(f, 'semail', 'Enter a valid e-mail address');
+    if (!/^\S+@\S+\.\S+$/.test(semail)) {
+      setErr(f, 'semail', 'Required for LMS delivery – enter the student’s own e-mail');
       f.elements.semail.focus();
       return;
     }
-    if (semail && semail.toLowerCase() === String(d.pemail).trim().toLowerCase()) {
+    if (semail.toLowerCase() === String(d.pemail).trim().toLowerCase()) {
       setErr(f, 'semail', 'Use the student’s own e-mail, different from the parent’s');
       f.elements.semail.focus();
       return;
