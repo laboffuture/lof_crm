@@ -24,7 +24,12 @@ wizCheckOrder = async function (selection) {
     enrolmentConsoleLog('Enrolment check passed', details);
     return result;
   } catch (error) {
-    enrolmentConsoleLog('Enrolment check failed', { ...details, httpStatus: error.status ?? null }, true);
+    // include the server's reason (e.g. no active fee, student e-mail already used, LMS branch/package not accepted)
+    enrolmentConsoleLog(
+      'Enrolment check failed: ' + (error.message || 'unknown reason'),
+      { ...details, httpStatus: error.status ?? null, reason: error.message || null },
+      true,
+    );
     throw error;
   }
 };
@@ -132,9 +137,11 @@ function flush() {
   applyRemaps();
   var d = diff();
   if (!d.changes.length && !d.settings.length) return Promise.resolve();
-  const wizard = S.wiz?.pendingSave && d.changes.some((change) => change.coll === 'enr' && change.id === S.wiz.pendingSave.enrollmentId)
-    ? S.wiz
-    : null;
+  const wizard =
+    S.wiz?.pendingSave &&
+    d.changes.some((change) => change.coll === 'enr' && change.id === S.wiz.pendingSave.enrollmentId)
+      ? S.wiz
+      : null;
   const submitted = wizard?.pendingSave;
   if (submitted) {
     enrolmentConsoleLog('Saving enrolment', {
@@ -170,25 +177,31 @@ function flush() {
     .catch(function (e) {
       if (e.message === 'Signed out') return;
       if (wizard) {
-        enrolmentConsoleLog('Enrolment save failed', {
-          orderReference: submitted.enrollmentId,
-          httpStatus: e.status ?? null,
-        }, true);
-        return reload(true).then(function () {
-          if (enrById(wizard.pendingSave.enrollmentId)) {
-            wizSaved(wizard);
-            return;
-          }
-          delete wizard.pendingSave;
-          wizard.orderProblem = e.status ? e.message : 'Could not save the enrolment. Try again.';
-          if (S.wiz === wizard && S.route.page === 'wizard') {
-            render();
-            $('#wiz-order-error')?.focus();
-          }
-        }).catch(function () {
-          wizard.orderProblem = 'Could not confirm whether the enrolment was saved. Reload to check its status.';
-          if (S.wiz === wizard && S.route.page === 'wizard') render();
-        });
+        enrolmentConsoleLog(
+          'Enrolment save failed',
+          {
+            orderReference: submitted.enrollmentId,
+            httpStatus: e.status ?? null,
+          },
+          true,
+        );
+        return reload(true)
+          .then(function () {
+            if (enrById(wizard.pendingSave.enrollmentId)) {
+              wizSaved(wizard);
+              return;
+            }
+            delete wizard.pendingSave;
+            wizard.orderProblem = e.status ? e.message : 'Could not save the enrolment. Try again.';
+            if (S.wiz === wizard && S.route.page === 'wizard') {
+              render();
+              $('#wiz-order-error')?.focus();
+            }
+          })
+          .catch(function () {
+            wizard.orderProblem = 'Could not confirm whether the enrolment was saved. Reload to check its status.';
+            if (S.wiz === wizard && S.route.page === 'wizard') render();
+          });
       }
       toast('Not saved: ' + e.message, 'err');
       return reload(true);

@@ -66,7 +66,14 @@ function oppLinksCard(o) {
     {
       h: 'Link',
       f: function (r) {
-        return '<span class="mono">' + esc(r.l.id) + '</span>';
+        // Opens Payments → Payment links, filtered to this link
+        return (
+          '<a class="mono" tabindex="0" data-act="oppPlOpen" data-id="' +
+          esc(r.l.id) +
+          '" title="Open in Payment links">' +
+          esc(r.l.id) +
+          '</a>'
+        );
       },
     },
     {
@@ -107,6 +114,12 @@ function oppLinksCard(o) {
     )
   );
 }
+// Opportunity → Payment links table: the link ID opens Payments → Payment links, searched to that link
+ACT.oppPlOpen = function (d) {
+  S.plF = '';
+  S.plQ = d.id;
+  go('payLinks');
+};
 var _oppPage = PAGES.opp;
 PAGES.opp = function (rt) {
   var h = _oppPage(rt);
@@ -127,6 +140,12 @@ PAGES.opp = function (rt) {
 ACT.oppPayLink = function (d) {
   if (S.paymentSandbox) return;
   ACT.enrollOpp({ ...d, viaLink: true });
+};
+// Enrolment wizard, counter payment step → switch to payment-link mode in place
+ACT.wizToLink = function () {
+  if (!S.wiz || !S.wiz.opp || S.paymentSandbox || !canShareLink()) return;
+  S.wiz.viaLink = true;
+  render();
 };
 var _wizMode = ACT.wizMode;
 ACT.wizMode = function (d) {
@@ -152,6 +171,19 @@ var _wizPage = PAGES.wizard;
 PAGES.wizard = function (rt) {
   var h = _wizPage(rt),
     w = S.wiz;
+  if (w && !w.viaLink && w.step === 3) {
+    // Counter payment step: instead of the "use Payments → Send payment link" message, offer the link right here
+    // (same wizard, switched to payment-link mode; everything filled in so far is kept)
+    var canLink = !!w.opp && !S.paymentSandbox && canShareLink();
+    h = h.replace(
+      /<div class="banner" style="margin-top:12px">(?:(?!<\/?div)[\s\S])*?Payment gateway is not connected\.[^<]*<\/div>/,
+      canLink
+        ? '<div class="row" style="margin-top:12px;gap:10px;align-items:center"><button type="button" class="btn" data-act="wizToLink">' +
+            ic('link') +
+            ' Send payment link instead</button><span class="muted xs">The parent pays online; the student is enrolled automatically on payment.</span></div>'
+        : '',
+    );
+  }
   if (!w || !w.viaLink) return h;
   h = h.replace('3. Payment &amp; confirm', '3. Payment link').replace('3. Payment & confirm', '3. Payment link');
   var o = w.opp && oppById(w.opp);

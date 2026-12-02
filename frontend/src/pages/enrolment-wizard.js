@@ -332,6 +332,28 @@ SUB.wizStep1 = (d, f) => {
     setErr(f, 'dob', 'Check the date of birth (age ' + age(d.dob) + ')');
     return;
   }
+  // LMS delivery needs the student's own e-mail and a phone with country code; say so here, field by field,
+  // instead of the combined "Complete the LMS purchase details" message after step 2
+  if (S.cfg?.integ?.lms?.on) {
+    const semail = String(d.semail || '').trim();
+    const intl = /^\+[1-9][\d\s()-]{6,19}$/;
+    if (!/^\S+@\S+\.\S+$/.test(semail)) {
+      setErr(f, 'semail', 'Required for LMS delivery – enter the student’s own e-mail');
+      f.elements.semail.focus();
+      return;
+    }
+    if (semail.toLowerCase() === String(d.pemail).trim().toLowerCase()) {
+      setErr(f, 'semail', 'Use the student’s own e-mail, different from the parent’s');
+      f.elements.semail.focus();
+      return;
+    }
+    const phoneField = String(d.smob || '').trim() ? 'smob' : 'pmob'; // the LMS receives the student mobile, else the parent's
+    if (!intl.test(String(d[phoneField]).trim())) {
+      setErr(f, phoneField, 'Add the country code, e.g. +971 50 123 4567 or +91 98765 43210');
+      f.elements[phoneField].focus();
+      return;
+    }
+  }
   Object.assign(S.wiz.d, d);
   const matches = wizStudentMatches(d);
   const matchKey = JSON.stringify([d.first, d.last, d.dob, d.semail, matches.map((s) => s.id)]);

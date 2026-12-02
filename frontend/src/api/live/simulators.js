@@ -339,8 +339,8 @@ window.topbar = function () {
       ic('logout') +
       ' Sign out</div><div class="lab">Display</div>',
   );
-  if (modeOf('exotel') === 'live' || SERVER.env === 'production')
-    h = h.replace(/<button class="btn sm" data-act="simCall"[\s\S]*?<\/button>/, '');
+  // No "Simulate incoming call" button in the top bar (removed everywhere on request)
+  h = h.replace(/<button class="btn sm" data-act="simCall"[\s\S]*?<\/button>/, '');
   return h;
 };
 var _theme = ACT.theme;

@@ -5,7 +5,6 @@
 (function () {
   var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var lastKey = null,
-    lastIdx = -1,
     lastTop = null;
   function routeKey() {
     return S && S.route ? JSON.stringify(S.route) + '|' + (S.tab || '') + '|' + (S.stuTab || '') : null;
@@ -72,27 +71,12 @@
         changed = key !== lastKey && lastKey !== null,
         first = lastKey === null;
       lastKey = key;
-      var items = [].slice.call(nav.querySelectorAll('a.it')),
-        idx = items.findIndex(function (a) {
-          return a.classList.contains('on');
-        });
       glide(nav, changed && !reduce);
-      if ((!changed && !first) || reduce) {
-        lastIdx = idx;
-        return;
-      }
+      if ((!changed && !first) || reduce) return;
       var main = document.getElementById('main');
       if (!main) return;
-      main.style.setProperty('--dir', idx >= 0 && lastIdx >= 0 && idx < lastIdx ? -1 : 1);
-      lastIdx = idx;
-      var i = 0;
-      main
-        .querySelectorAll('.tabs, .ph, .banner, .kpis > *, .grid > *, #main > .card, .content > .card, .tbl tbody tr')
-        .forEach(function (el) {
-          if (el.closest('.tbl') && i > 14) return; // long tables: only the first rows take part
-          el.style.setProperty('--d', Math.min(i++, 14));
-          el.classList.add('lof-enter');
-        });
+      // Cards, rows and tabs no longer slide/blur into place on each page change (removed on request);
+      // the sidebar highlight glide and the KPI count-up stay.
       main.querySelectorAll('.kpi .v').forEach(countUp);
     } catch (e) {
       /* motion is decoration only */
