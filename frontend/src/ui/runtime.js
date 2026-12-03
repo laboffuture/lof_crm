@@ -57,12 +57,18 @@ function go(page, p) {
 }
 window.addEventListener('hashchange', restoreRouteFromUrl);
 window.addEventListener('popstate', restoreRouteFromUrl);
-function toast(msg, kind) {
+function toast(msg, kind, key) {
   const c = $('#toasts');
   if (!c) return;
+  // no pile-up: a toast replaces an identical one or one with the same key (e.g. repeated theme switches)
+  [...c.children].forEach((x) => {
+    if ((key && x.dataset.key === key) || x.textContent === String(msg)) x.remove();
+  });
+  while (c.children.length >= 3) c.firstElementChild.remove();
   const d = document.createElement('div');
   d.className = 'toast ' + (kind || '');
   d.textContent = msg;
+  if (key) d.dataset.key = key;
   c.appendChild(d);
   setTimeout(() => d.remove(), kind === 'err' ? 5200 : 3600);
 }

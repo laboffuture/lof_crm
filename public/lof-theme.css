@@ -96,12 +96,19 @@ body { font-family: var(--f-body); font-size: 14px; line-height: 1.5; -webkit-fo
 .shell .brand { height: auto; min-height: 64px; padding: 12px 16px; border-bottom: 1px solid var(--side-line) }
 .shell .brand-logo { display: block; width: 100%; max-width: 190px; height: auto }
 .shell .brand-mark { display: none; width: 34px; height: 36px; background: var(--lof-navy); -webkit-mask: var(--mark) center / contain no-repeat; mask: var(--mark) center / contain no-repeat }
-:root[data-theme="dark"] .shell .brand-logo { background: #FFFFFF; border-radius: 10px; padding: 6px 9px }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .shell .brand-logo { background: #FFFFFF; border-radius: 10px; padding: 6px 9px } }
+/* Logo follows the theme: colour logo on light, white logo on dark; the head mark when the sidebar is collapsed */
+.shell .brand-dark, .shell .brand-mark-img { display: none }
+.shell .brand-mark-img { width: 36px; height: auto }
+:root[data-theme="dark"] .shell .brand-light { display: none }
+:root[data-theme="dark"] .shell .brand-dark { display: block }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .shell .brand-light { display: none } :root:not([data-theme="light"]) .shell .brand-dark { display: block } }
 .shell.collapsed .brand { justify-content: center; padding: 12px 8px }
-.shell.collapsed .brand-logo { display: none }
-.shell.collapsed .brand-mark { display: block }
-@media (max-width:900px) { .shell.collapsed .brand-logo { display: block } .shell.collapsed .brand-mark { display: none } }
+.shell.collapsed .brand-logo, :root[data-theme="dark"] .shell.collapsed .brand-dark { display: none }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .shell.collapsed .brand-dark { display: none } }
+.shell.collapsed .brand-mark-img { display: block }
+/* phones: the sidebar is a drawer, so it always shows the full logo */
+@media (max-width:900px) { .shell.collapsed .brand-light { display: block } .shell.collapsed .brand-mark-img { display: none } :root[data-theme="dark"] .shell.collapsed .brand-light { display: none } :root[data-theme="dark"] .shell.collapsed .brand-dark { display: block } }
+@media (max-width:900px) and (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .shell.collapsed .brand-dark { display: block } }
 
 .shell .nav { padding: 10px 12px 16px }
 .shell .nav h6 { color: var(--muted); font-size: 10.5px; letter-spacing: .12em; font-weight: 700; margin: 16px 10px 6px }
@@ -199,6 +206,17 @@ body { font-family: var(--f-body); font-size: 14px; line-height: 1.5; -webkit-fo
 .shell .tb { padding: 12px 18px; border-bottom: 1px solid var(--line) }
 
 /* ---------- Form fields ---------- */
+/* Any dropdown outside a toolbar or form (page headers, card headers – e.g. Calendar "All counsellors") follows the
+   theme too, sized like a small button so it lines up with the buttons beside it */
+.shell select, .modal select { border: 1px solid var(--line-strong); border-radius: 8px; background-color: var(--panel); color: var(--fg);
+  padding: 6px 10px; font-size: 12.5px; line-height: 1.3; min-height: 32px; max-width: 100%; cursor: pointer }
+.shell select:hover, .modal select:hover { border-color: var(--lof-red) }
+.shell select option, .modal select option { background: var(--panel); color: var(--fg) }
+.shell .ph .row { flex-wrap: wrap; align-items: center }
+/* Text boxes outside a toolbar or form (e.g. Payment links search) – low priority (:where) so field styles still win */
+:where(.shell, .modal) :where(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=hidden]), textarea) {
+  border: 1px solid var(--line-strong); border-radius: 8px; background-color: var(--panel); color: var(--fg); padding: 7px 11px; min-height: 32px }
+:where(.shell, .modal) :where(input, textarea)::placeholder { color: var(--muted); opacity: 1 }
 .shell .tb input, .shell .tb select, .shell .fi, .shell .f input, .shell .f select, .shell .f textarea,
 .modal .tb input, .modal .tb select, .modal .fi, .modal .f input, .modal .f select, .modal .f textarea {
   border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); padding: 8px 11px; outline: none }
