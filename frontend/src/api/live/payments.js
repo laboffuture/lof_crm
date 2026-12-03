@@ -10,7 +10,9 @@ PAGES.payCollect = function (rt) {
     h = h.replace(
       '<button class="btn primary" type="submit">Record payment (simulated)</button>',
       (sandboxOnly ? '' : '<button class="btn primary" type="submit">Record payment</button>') +
-        '<button class="btn' + (sandboxOnly ? ' primary' : '') + '" type="button" data-act="payLink" data-id="' +
+        '<button class="btn' +
+        (sandboxOnly ? ' primary' : '') +
+        '" type="button" data-act="payLink" data-id="' +
         esc(S.payPick) +
         '"' +
         (creatingPaymentLink ? ' disabled aria-busy="true"' : '') +
@@ -28,13 +30,33 @@ ACT.payLink = function (d) {
   var amt = document.querySelector('#payf [name=amt]');
   var button = document.querySelector('#payf [data-act=payLink]');
   if (!button) return;
+  // check the amount here (the server answers 422 otherwise): empty = the full outstanding balance
+  var raw = amt ? String(amt.value).trim() : '';
+  var amount = raw === '' ? undefined : Number(raw);
+  var enr = enrById(d.id);
+  var pe = enr && paymentEnrolment(enr);
+  var outstanding = pe ? r2(pe.total - pe.paid) : null;
+  if (
+    amount !== undefined &&
+    (!Number.isFinite(amount) || amount < 1 || (outstanding !== null && amount > outstanding + 0.005))
+  ) {
+    toast(
+      'Enter an amount of at least ' +
+        money(1, pe ? pe.cur : 'INR') +
+        (outstanding !== null ? ' and no more than the outstanding ' + money(outstanding, pe.cur) : '') +
+        ' for the payment link.',
+      'err',
+    );
+    if (amt) amt.focus();
+    return;
+  }
   var user = S.user;
   var label = button.innerHTML;
   creatingPaymentLink = true;
   button.disabled = true;
   button.setAttribute('aria-busy', 'true');
   button.textContent = 'Creating link…';
-  req('POST', '/payments/links', { enrollmentId: d.id, amount: amt ? +amt.value : undefined })
+  req('POST', '/payments/links', { enrollmentId: d.id, amount: amount })
     .then(function (r) {
       if (S?.user !== user) return;
       openModal('plink', { link: r });
@@ -118,7 +140,14 @@ MODALS.plink = function (m) {
       esc(l.url) +
       '" target="_blank" rel="noopener noreferrer">Open checkout</a>' +
       (l.sandbox
-        ? ''
+        ? SERVER.env !== 'production'
+          ? // development/UAT: e-mail the test link to the parent on the student record to confirm the flow
+            '<button class="btn" data-act="plSend" data-id="' +
+            esc(l.id) +
+            '" data-ch="Email">' +
+            ic('mail') +
+            ' Send by e-mail</button>'
+          : ''
         : '<button class="btn" data-act="plSend" data-id="' +
           esc(l.id) +
           '" data-ch="Email">Send by e-mail</button><button class="btn primary" data-act="plSend" data-id="' +

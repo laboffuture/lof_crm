@@ -7,7 +7,12 @@ window.closeModal = function () {
     render();
   }
 };
-req('GET', '/auth/me')
+// ask quietly first (always 200), so opening the CRM while signed out does not log a 401 in the console
+req('GET', '/auth/session')
+  .then(function (s) {
+    if (!s || !s.signedIn) throw new Error('Signed out');
+    return req('GET', '/auth/me');
+  })
   .then(function (r) {
     afterAuth(r.stage);
   })
