@@ -74,6 +74,7 @@
     "api/live/lead-import.js",
     "api/live/payment-cancellation.js",
     "api/live/activity-feedback.js",
+    "api/live/opp-comms.js",
     "api/start.js"
   ]
 }
