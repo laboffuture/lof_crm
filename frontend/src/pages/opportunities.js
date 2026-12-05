@@ -19,7 +19,7 @@ const oppProb = (o) => (S.cfg.life.oppStages.find((s) => s.n === o.stage) || { p
 const OGO = (o) => goA('opp', { id: o.id });
 PAGES.opps = () => {
   const os = visOpps(),
-    v = S.oppView || 'board';
+    v = S.oppView || 'table';
   const q = leadScope().filter((l) => l.stage === 'Qualified' && l.status === 'Open');
   const cols = S.cfg.life.oppStages.map((s) => s.n);
   const g = (c) => os.filter((o) => o.stage === c);
