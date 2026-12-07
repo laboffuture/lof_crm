@@ -648,11 +648,6 @@ MODALS.leadImport = function (m) {
       sel('branch', 'Branch', o.branch, optBranches(), 'Must be in the sheet') +
       sel('prog', 'Programme', o.prog, progs, 'Must be in the sheet') +
       sel('src', 'Source', o.src, srcs) +
-      sel('cat', 'Category', o.cat, [
-        ['Hot', 'Hot'],
-        ['Warm', 'Warm'],
-        ['Cold', 'Cold'],
-      ]) +
       '</div>' +
       '<div class="f" style="margin-top:10px"><label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" data-change="impOpt" data-k="send"' +
       (o.send ? ' checked' : '') +

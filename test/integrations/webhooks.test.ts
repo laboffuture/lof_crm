@@ -17,7 +17,7 @@ describe('website lead capture', () => {
     const r = await t.call('POST', '/webhooks/website', { raw, headers: { 'content-type': 'application/json', 'x-lof-signature': await sign(SECRETS.WEBSITE_FORM_SECRET, raw) } });
     expect(r.status).toBe(200);
     const l = await doc(t, 'lead', r.body.reference);
-    expect(l).toMatchObject({ src: 'Website', branch: 'KRM', prog: 'SPA', cat: 'Hot', stage: 'New Lead', status: 'Open' });
+    expect(l).toMatchObject({ src: 'Website', branch: 'KRM', prog: 'SPA', cat: 'New', stage: 'New Lead', status: 'Open' });
     expect(l.cslr).toBe('S02'); // the only Karama counsellor handling Space & Astronomy
     const comms = await t.sql<any>("SELECT data FROM docs WHERE type='comm' AND ref1=?", l.id);
     expect(comms.map((c) => JSON.parse(c.data).status)).toEqual(['Sent (mock)', 'Sent (mock)', 'Sent (mock)']);
@@ -83,7 +83,7 @@ describe('Meta Lead Ads (live mode, Graph API stubbed)', () => {
     expect(leads.body.items).toHaveLength(1);
     expect(leads.body.items[0]).toMatchObject({
       parent: 'Test Parent', phone: '+971501234999', email: 'parent@example.com', src: 'Facebook',
-      branch: 'SPC', prog: 'AI', cat: 'Hot', stage: 'New Lead', enq: '2026-10-30T11:25:59.000Z', age: 0,
+      branch: 'SPC', prog: 'AI', cat: 'New', stage: 'New Lead', enq: '2026-10-30T11:25:59.000Z', age: 0,
       notes: 'Child age: 11-15 · Interest: Robotics & Engineering, Innovation & Practical Projects · UTM Source: facebook · UTM Medium: paid_social · UTM Campaign: fall-workshops · UTM Term: robotics · UTM Content: carousel',
       external: {
         metaLeadId: 'L777', formId: 'F9', childAge: '11-15', interest: 'Robotics & Engineering, Innovation & Practical Projects',
@@ -194,7 +194,7 @@ describe('Gupshup WhatsApp Flow submissions', () => {
     const token = await t.login(USERS.hassan);
     const list = await t.call('GET', '/api/v1/leads?source=WhatsApp&q=' + id, { token });
     expect(list.body.items).toEqual([expect.objectContaining({
-      id, src: 'WhatsApp', stage: 'New Lead', status: 'Open', cat: 'Warm', cslr: 'S02',
+      id, src: 'WhatsApp', stage: 'New Lead', status: 'Open', cat: 'New', cslr: 'S02',
       student: form.student, parent: form.parent, phone: '+' + form.phone, email: form.email,
       branch: form.branch, prog: form.prog, notes: form.notes, wa: true, em: false,
       external: { gupshup: { submissionId: form.submission_id } },

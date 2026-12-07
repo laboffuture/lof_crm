@@ -53,6 +53,8 @@ const CATCOL = {
   Hot: 'var(--c6)',
   Warm: 'var(--c5)',
   Cold: 'var(--c1)',
+  New: 'var(--c2)',
+  'Lost Lead': 'var(--c3)',
   'Not Interested': 'var(--c3)',
   'No Response': 'var(--c4)',
 };

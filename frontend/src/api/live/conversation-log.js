@@ -392,6 +392,14 @@ setInterval(function () {
           req: 1,
           help: 'What was discussed – the family’s needs, questions, concerns, interest level and anything agreed.',
         }) +
+        (window.needsCat && window.needsCat(l)
+          ? F('Lead category', 'newCat', {
+              opts: TEMP_CATS,
+              blank: 'Hot, Warm or Cold?',
+              req: 1,
+              help: 'First communication with this lead – decide the category.',
+            })
+          : '') +
         F('Next step (optional)', 'next', {
           full: 1,
           help: 'e.g. Send fee details on WhatsApp, book a trial class on Saturday.',
@@ -426,6 +434,11 @@ setInterval(function () {
       return;
     }
     var l = leadById(d.id);
+    var firstCat = window.needsCat && window.needsCat(l);
+    if (firstCat && TEMP_CATS.indexOf(d.newCat) < 0) {
+      setErr(f, 'newCat', 'Choose Hot, Warm or Cold for this lead');
+      return;
+    }
     l.events.push({
       at: nowIso(),
       type: 'conv',
@@ -449,6 +462,18 @@ setInterval(function () {
       syncNext(l);
     }
     addAudit('Conversation logged', l.id, d.ch + ' with ' + d['with']);
+    if (firstCat) {
+      // this conversation is the first communication: the first-call task is done and the lead is categorised
+      S.tasks.forEach(function (t) {
+        if (t.lead === l.id && t.status === 'Pending' && t.type === 'First call') {
+          t.status = 'Done';
+          t.outcome = 'Conversation logged';
+        }
+      });
+      if (!l.fc) l.fc = when;
+      if (l.stage === 'New Lead') l.stage = 'Contacted';
+      setFirstCat(l, d.newCat);
+    }
     closeModal();
     toast('Conversation logged' + (fu ? ' – follow-up added to the calendar' : ''), 'ok');
   };

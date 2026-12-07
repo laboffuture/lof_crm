@@ -78,9 +78,7 @@ export async function importLeads(repo: Repo, user: User, rows: any[], o: Import
     if (!pg) errs.push(r.prog ? `Programme "${txt(r.prog)}" not found` : 'Programme is missing');
     else if (br && !(br.programs || []).includes(pg.id)) errs.push(`${pg.name} is not offered at ${br.name}`);
 
-    const catIn = txt(r.cat || D.cat || 'Warm');
-    const cat = ['Hot', 'Warm', 'Cold'].find((c) => c.toLowerCase() === catIn.toLowerCase());
-    if (!cat) errs.push(`Category "${catIn}" must be Hot, Warm or Cold`);
+    // every imported lead starts as New (a Category column in the sheet is ignored)
     const srcIn = txt(r.src || D.src || 'Walk-in', 60);
     const src = sources.find((s) => s.toLowerCase() === srcIn.toLowerCase());
     if (!src) errs.push(`Source "${srcIn}" is not an enabled lead source (${sources.join(', ')})`);
@@ -120,7 +118,7 @@ export async function importLeads(repo: Repo, user: User, rows: any[], o: Import
     if (errs.length) { results.push({ ...base, status: 'error', message: errs.join('; ') }); continue; }
     const dups = await findDup(repo, phone, email);
     const input = {
-      student, parent, phone, email, branch: br.id, prog: pg.id, src, cat, dob, age, cslr,
+      student, parent, phone, email, branch: br.id, prog: pg.id, src, dob, age, cslr,
       school: txt(r.school, 160), grade: txt(r.grade, 40), curr: txt(r.curr, 60), camp: txt(r.camp, 120) || 'Bulk import',
       notes: txt(r.notes, 2000), wa: !!wa, em: !!em,
     };

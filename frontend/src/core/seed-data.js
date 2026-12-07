@@ -333,7 +333,7 @@ function seed() {
     },
     routing: {
       method: 'Workload-based',
-      weights: { Hot: 3, Warm: 2, Cold: 1, 'No Response': 1, 'Not Interested': 0 },
+      weights: { New: 2, Hot: 3, Warm: 2, Cold: 1, 'No Response': 1, 'Lost Lead': 0, 'Not Interested': 0 },
       programRouting: true,
       branchElig: true,
       absence: 'Skip counsellors who are on leave',

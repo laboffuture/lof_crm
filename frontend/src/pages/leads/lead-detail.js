@@ -358,7 +358,9 @@ Object.assign(ACT, {
     l.status = 'Open';
     l.closeReason = '';
     l.noResp = 0;
-    if (l.cat === 'Not Interested' || l.cat === 'No Response') l.cat = l.origCat || 'Warm';
+    if (['Not Interested', LOST_CAT, 'No Response'].includes(l.cat)) l.cat = l.origCat || 'Warm';
+    l.lostReason = '';
+    l.lostRemarks = '';
     scheduleNext(l, l.cat, true);
     syncNext(l);
     addEv(l, 'sys', 'Lead reopened');
@@ -439,13 +441,17 @@ const OUTC = [
   'Wrong number',
   'No answer',
 ];
+// A lead that has not been categorised yet (New, or No Response that started as New) gets its
+// Hot / Warm / Cold category at the first communication.
+const needsCat = (l) => l.status === 'Open' && (l.cat === 'New' || (l.cat === 'No Response' && l.origCat === 'New'));
+window.needsCat = needsCat;
 MODALS.callLog = (m) => {
   const l = leadById(m.id);
   return {
     title: 'Log call – ' + l.student,
     form: 'callLog',
     ok: 'Save call log',
-    body: `<input type="hidden" name="id" value="${l.id}"><div class="banner">${ic('phone')}<span>Telephony provider: <b>${esc(S.cfg.integ.tel.provider)}</b> – not connected. Calls are logged manually and labelled simulated.</span></div><div class="row" style="margin-bottom:12px"><span class="mono">${esc(l.phone)}</span><span class="muted sm">${esc(l.parent)}</span>${!l.fc ? bdg('First call', 'info') : ''}</div><div class="fgrid">${F('Direction', 'dir', { opts: ['Outgoing', 'Incoming'], v: 'Outgoing' })}${F('Call status', 'status', { opts: ['Completed', 'Not answered', 'Busy', 'Voicemail'], v: 'Completed' })}${F('Outcome', 'outcome', { opts: OUTC, blank: 'Select outcome', req: 1 })}${F('Duration (minutes)', 'dur', { t: 'number', min: 0, v: 0 })}${F('Next follow-up (optional)', 'next', { t: 'datetime-local', help: 'If empty, the cadence for the category is applied.' })}${F('Call notes', 'notes', { t: 'textarea', full: 1 })}</div>${l.cat !== 'No Response' && l.noResp ? '' : ''}<p class="muted sm">Choosing “No answer” counts as an unanswered attempt. After ${S.cfg.life.noRespMax} attempts the lead closes automatically.</p>`,
+    body: `<input type="hidden" name="id" value="${l.id}"><div class="banner">${ic('phone')}<span>Telephony provider: <b>${esc(S.cfg.integ.tel.provider)}</b> – not connected. Calls are logged manually and labelled simulated.</span></div><div class="row" style="margin-bottom:12px"><span class="mono">${esc(l.phone)}</span><span class="muted sm">${esc(l.parent)}</span>${!l.fc ? bdg('First call', 'info') : ''}</div><div class="fgrid">${F('Direction', 'dir', { opts: ['Outgoing', 'Incoming'], v: 'Outgoing' })}${F('Call status', 'status', { opts: ['Completed', 'Not answered', 'Busy', 'Voicemail'], v: 'Completed' })}${F('Outcome', 'outcome', { opts: OUTC, blank: 'Select outcome', req: 1 })}${F('Duration (minutes)', 'dur', { t: 'number', min: 0, v: 0 })}${F('Next follow-up (optional)', 'next', { t: 'datetime-local', help: 'If empty, the cadence for the category is applied.' })}${needsCat(l) ? F('Lead category after this call', 'newCat', { opts: TEMP_CATS, blank: 'Hot, Warm or Cold?', req: 1, help: 'First communication with this lead – decide the category. Not needed if the call did not connect.' }) : ''}${F('Call notes', 'notes', { t: 'textarea', full: 1 })}</div><p class="muted sm">Choosing “No answer” counts as an unanswered attempt. After ${S.cfg.life.noRespMax} attempts the lead closes automatically.</p>`,
   };
 };
 SUB.callLog = (d, f) => {
@@ -456,7 +462,13 @@ SUB.callLog = (d, f) => {
     return;
   }
   const l = leadById(d.id);
+  const connected = d.status === 'Completed';
+  if (connected && needsCat(l) && !TEMP_CATS.includes(d.newCat)) {
+    setErr(f, 'newCat', 'Choose Hot, Warm or Cold for this lead');
+    return;
+  }
   const r = logCall(l, d);
+  if (connected && needsCat(l)) setFirstCat(l, d.newCat);
   closeModal();
   toast(
     r.closed
@@ -563,23 +575,33 @@ MODALS.cat = (m) => {
     title: 'Change category – ' + l.student,
     form: 'cat',
     ok: 'Update category',
-    body: `<input type="hidden" name="id" value="${l.id}"><div class="fgrid">${F('Current category', 'cur', { v: l.cat, dis: 1 })}${F('New category', 'cat', { opts: CATS, v: l.cat, req: 1 })}${F('Reason (mandatory for Not Interested)', 'reason', { opts: S.cfg.life.niReasons, blank: 'Select reason', full: 1 })}</div><p class="muted sm">Hot/Warm/Cold create the next follow-up from the configured cadence. Not Interested closes the lead and cancels open tasks. No Response starts the unanswered-attempt counter.</p>`,
+    body: `<input type="hidden" name="id" value="${l.id}"><div class="fgrid">${F('Current category', 'cur', { v: l.cat, dis: 1 })}${F('New category', 'cat', { opts: CATS.filter((c) => c !== 'New'), v: l.cat === 'New' ? '' : l.cat, blank: 'Select category', req: 1, chg: 'catPick' })}<div id="lostbox" style="display:none">${F('Lost reason', 'reason', { opts: S.cfg.life.lostReasons, blank: 'Select reason', req: 1, full: 1 })}${F('Remarks', 'remarks', { t: 'textarea', full: 1 })}</div></div><p class="muted sm">Hot/Warm/Cold create the next follow-up from the configured cadence. Lost Lead closes the lead as lost and cancels open tasks. No Response starts the unanswered-attempt counter.</p>`,
   };
+};
+// Lost Lead asks for the same lost reason and remarks as Mark as lost
+CHG.catPick = (el) => {
+  const box = el.form.querySelector('#lostbox');
+  if (box) box.style.display = el.value === LOST_CAT ? 'contents' : 'none';
 };
 SUB.cat = (d, f) => {
   const l = leadById(d.id);
   clearErrs(f);
-  if (d.cat === l.cat) {
+  if (!d.cat || d.cat === l.cat) {
     setErr(f, 'cat', 'Choose a different category');
     return;
   }
-  if (d.cat === 'Not Interested' && !d.reason) {
-    setErr(f, 'reason', 'A standardised reason is mandatory for Not Interested');
+  if (d.cat === LOST_CAT && !d.reason) {
+    setErr(f, 'reason', 'Choose the lost reason');
     return;
   }
-  changeCat(l, d.cat, d.reason);
+  changeCat(l, d.cat, d.cat === LOST_CAT ? d.reason : '', d.cat === LOST_CAT ? String(d.remarks || '').trim() : '');
   closeModal();
-  toast('Category changed to ' + d.cat + (S.cfg.cad[d.cat] ? ' – follow-up scheduled' : ''), 'ok');
+  toast(
+    d.cat === LOST_CAT
+      ? 'Lead marked as lost'
+      : 'Category changed to ' + d.cat + (S.cfg.cad[d.cat] ? ' – follow-up scheduled' : ''),
+    'ok',
+  );
 };
 MODALS.lostLead = (m) => {
   const l = leadById(m.id);
@@ -593,13 +615,7 @@ MODALS.lostLead = (m) => {
 };
 SUB.lostLead = (d, f) => {
   if (!need(f, d, ['reason'])) return;
-  const l = leadById(d.id);
-  l.status = 'Lost';
-  l.lostReason = d.reason;
-  cancelTasks(l, 'Lead lost');
-  l.nextFU = null;
-  addEv(l, 'warn', 'Marked as lost – ' + d.reason + (d.remarks ? ' · ' + d.remarks : ''));
-  addAudit('Lead lost', l.id, d.reason);
+  markLeadLost(leadById(d.id), d.reason, String(d.remarks || '').trim());
   closeModal();
   toast('Lead marked as lost', 'ok');
 };

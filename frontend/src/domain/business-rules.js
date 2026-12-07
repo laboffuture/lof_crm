@@ -61,7 +61,7 @@ function createLead(d, by) {
     src: d.src,
     camp: d.camp || '—',
     ...(d.src === 'Referral' && d.refName ? { refBy: d.refBy, refName: d.refName } : {}),
-    cat: d.cat || 'Warm',
+    cat: 'New', // Hot / Warm / Cold is decided after the first communication
     stage: 'New Lead',
     cslr: null,
     enq: d.enq || nowIso(),
@@ -239,9 +239,35 @@ function syncNext(l) {
   const t = openTask(l);
   l.nextFU = t ? t.due : null;
 }
-function changeCat(l, cat, reason) {
+// Lost Lead: the lead is lost with a standard lost reason and optional remarks (the same as Mark as lost)
+function markLeadLost(l, reason, remarks) {
+  const old = l.cat;
+  if (old !== LOST_CAT && old !== 'No Response') l.origCat = old;
+  l.cat = LOST_CAT;
+  l.status = 'Lost';
+  l.lostReason = reason;
+  l.lostRemarks = remarks || '';
+  cancelTasks(l, 'Lead lost');
+  l.nextFU = null;
+  addEv(l, 'warn', 'Marked as lost – ' + reason + (remarks ? ' · ' + remarks : ''));
+  addAudit('Lead lost', l.id, reason + (old && old !== LOST_CAT ? ' (was ' + old + ')' : ''));
+}
+// First communication: the New lead gets its Hot / Warm / Cold category. Follow-ups already planned in the same
+// step are kept; otherwise the next follow-up comes from the category's cadence.
+function setFirstCat(l, cat) {
+  const old = l.cat;
+  l.cat = cat;
+  l.origCat = null;
+  l.noResp = 0;
+  if (l.status === 'Open' && !openTask(l) && S.cfg.cad[cat]) scheduleNext(l, cat, true);
+  syncNext(l);
+  addEv(l, 'sys', 'Category set to ' + cat + ' after the first communication');
+  addAudit('Lead category changed', l.id, old + ' → ' + cat + ' (first communication)');
+}
+function changeCat(l, cat, reason, remarks) {
   const old = l.cat;
   if (old === cat) return;
+  if (cat === LOST_CAT) return markLeadLost(l, reason, remarks);
   if (cat === 'Not Interested') {
     l.cat = cat;
     l.status = 'Closed';
@@ -321,7 +347,7 @@ function logCall(l, d) {
         l.cslr,
       );
     } else {
-      scheduleNext(l, l.origCat || 'Warm', false);
+      scheduleNext(l, S.cfg.cad[l.origCat] ? l.origCat : 'Warm', false);
       syncNext(l);
       addEv(l, 'warn', 'Unanswered attempt ' + l.noResp + ' of ' + max + ' – retry scheduled', 'System');
     }

@@ -25,7 +25,7 @@ describe('bulk lead import', () => {
     const made = await leadsNamed('Import Kid');
     expect(made).toHaveLength(100);
     const one = made.find((l) => l.student === 'Import Kid 1');
-    expect(one).toMatchObject({ branch: 'KRM', prog: 'ROB', status: 'Open', stage: 'New Lead', src: 'Walk-in', cat: 'Warm', dob: '2014-05-31', camp: 'Bulk import' });
+    expect(one).toMatchObject({ branch: 'KRM', prog: 'ROB', status: 'Open', stage: 'New Lead', src: 'Walk-in', cat: 'New', dob: '2014-05-31', camp: 'Bulk import' });
     expect(go.body.results[0]).toMatchObject({ status: 'created', id: one.id });
     // no automatic welcome messages unless chosen; one summary notification instead of 100
     expect((await t.sql("SELECT id FROM docs WHERE type='comm'")).length).toBe(before);
@@ -57,7 +57,7 @@ describe('bulk lead import', () => {
     expect(by[7].message).toMatch(/Date of birth/);
     expect(by[8].message).toMatch(/Programme .* not found/);
     const l = (await leadsNamed('Good One'))[0];
-    expect(l).toMatchObject({ src: 'Website', cat: 'Hot', branch: 'KRM', prog: 'ROB' });
+    expect(l).toMatchObject({ src: 'Website', cat: 'New', branch: 'KRM', prog: 'ROB' });
   });
 
   it('skips families already in the CRM unless asked to import them anyway', async () => {

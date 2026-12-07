@@ -207,6 +207,15 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
       const o = oldOf(c.coll, c.id);
       if (!CONFIG_COLLS.includes(c.coll) || !P('configuration', 'D')) { reject(c, 'Records of this type cannot be deleted'); continue; }
       if (c.coll === 'staff' && c.id === user.id) { reject(c, 'You cannot delete your own user'); continue; }
+      if ((c.coll === 'programs' || c.coll === 'fees') && user.role !== 'System Administrator') {
+        reject(c, 'Only a System Administrator can delete programmes and fees'); continue;
+      }
+      if (c.coll === 'programs' && o) {
+        // Leads, opportunities and enrolments keep pointing at their programme, so a programme in use is
+        // deactivated and taken off every branch instead (Configuration → Programmes → Delete does that)
+        const used = (await env.DB.prepare("SELECT type, COUNT(*) n FROM docs WHERE type IN ('lead','opp','enrollment') AND json_extract(data,'$.prog')=? GROUP BY type").bind(c.id).all<{ type: string; n: number }>()).results || [];
+        if (used.length) { reject(c, `${o.name} is still used by ${used.map((u) => `${u.n} ${BRANCH_USE_LABEL[u.type] || u.type}`).join(', ')} – it can only be deactivated`); continue; }
+      }
       if (c.coll === 'staff' && o) {
         // Only a user with no work attached is deleted; anyone else is archived (Configuration → Staff & Users)
         const used = (await env.DB.prepare("SELECT type, COUNT(*) n FROM docs WHERE owner=? AND type IN ('lead','opp','task') GROUP BY type").bind(c.id).all<{ type: string; n: number }>()).results || [];

@@ -7,7 +7,7 @@ function dupBox(d, canOverride) {
 const canOverride = () => !['Counsellor', 'Reception'].includes(me().role);
 MODALS.leadForm = (m) => {
   const l = m.id ? leadById(m.id) : null;
-  const v = l || { enq: nowIso(), cat: 'Warm', wa: true, em: true, branch: optBranches()[0][0], src: 'Walk-in' };
+  const v = l || { enq: nowIso(), cat: 'New', wa: true, em: true, branch: optBranches()[0][0], src: 'Walk-in' };
   const isRef = v.src === 'Referral';
   const website = !!l?.external?.website;
   const bs =
@@ -25,16 +25,33 @@ MODALS.leadForm = (m) => {
     body: `<input type="hidden" name="id" value="${l ? l.id : ''}"><div id="dupbox"></div><div class="fgrid">
    <div class="sec">Prospect & parent</div>${F('Student / prospect name', 'student', { v: v.student, req: 1 })}${F('Date of birth', 'dob', { t: 'date', v: v.dob, help: 'Age is calculated from date of birth where available.' })}${F('Parent / guardian name', 'parent', { v: v.parent, req: !website })}${F('Mobile number', 'phone', { v: v.phone, req: !website, ph: '+971 50 000 0000', chg: 'dup' })}${F('Email', 'email', { t: 'email', v: v.email, chg: 'dup' })}
    <div class="sec">School background</div>${F('School', 'school', { v: v.school })}${F('Grade', 'grade', { v: v.grade, ph: 'e.g. Grade 6' })}${F('Curriculum / board', 'curr', { v: v.curr, ph: 'British, CBSE, IB…' })}
-   <div class="sec">Enquiry</div>${F('Branch preference', 'branch', { v: v.branch, req: 1, opts: bs, blank: website && !l.branch ? 'Select branch' : undefined, chg: 'leadBranch' })}${F('Programme / course interest', 'prog', { v: v.prog, req: 1, opts: optProgs(), blank: 'Select programme' })}${F('Lead source', 'src', { v: v.src, req: 1, opts: srcs.map((s) => [s.n, s.n + (s.en ? '' : ' (disabled)')]), chg: 'leadSrc' })}<div id="refbox" style="display:${isRef ? 'contents' : 'none'}">${F('Referred by', 'refBy', { v: v.refBy || '', req: 1, opts: REF_BY, blank: 'Staff or parent?' })}${F('Referrer name', 'refName', { v: v.refName || '', req: 1, ph: 'Name of the staff member or parent' })}</div>${F('Campaign', 'camp', { v: v.camp, opts: campaigns, blank: 'No campaign' })}${F('Enquiry date / time', 'enq', { t: 'datetime-local', v: locVal(v.enq), dis: !!l })}${F('Lead category', 'cat', { v: v.cat, opts: CATS.slice(0, 3) })}
+   <div class="sec">Enquiry</div>${F('Branch preference', 'branch', { v: v.branch, req: 1, opts: bs, blank: website && !l.branch ? 'Select branch' : undefined, chg: 'leadBranch' })}${F('Programme / course interest', 'prog', { v: v.prog, req: 1, opts: leadProgOpts(v.branch, v.prog), blank: 'Select programme', help: 'Only programmes offered at the selected branch.' })}${F('Lead source', 'src', { v: v.src, req: 1, opts: srcs.map((s) => [s.n, s.n + (s.en ? '' : ' (disabled)')]), chg: 'leadSrc' })}<div id="refbox" style="display:${isRef ? 'contents' : 'none'}">${F('Referred by', 'refBy', { v: v.refBy || '', req: 1, opts: REF_BY, blank: 'Staff or parent?' })}${F('Referrer name', 'refName', { v: v.refName || '', req: 1, ph: 'Name of the staff member or parent' })}</div>${F('Campaign', 'camp', { v: v.camp, opts: campaigns, blank: 'No campaign' })}${F('Enquiry date / time', 'enq', { t: 'datetime-local', v: locVal(v.enq), dis: !!l })}${F('Lead category', 'catShow', { v: l ? l.cat : 'New', dis: 1, help: l ? 'Change it with Change category on the lead page.' : 'Every new lead starts as New. Set Hot, Warm or Cold after the first call or conversation.' })}
    ${F('Assigned counsellor', 'cslr', { v: l ? l.cslr || '' : 'auto', opts: (l ? [['', 'Unassigned']] : [['auto', 'Auto – use routing rules']]).concat(optCslr(v.branch)), id: 'f_cslr', help: l ? 'Use Reassign on the lead page to keep assignment history.' : 'Routing considers branch, programme, availability and weighted workload.', dis: !!l })}
    <div class="sec">Communication consent</div><div class="f full">${CK('WhatsApp communication consent', 'wa', v.wa)}${CK('Email communication consent', 'em', v.em)}<div class="help">Automated messages are only sent where the matching consent is recorded.</div></div>
    ${S.cfg.fields.length ? `<div class="sec">Custom CRM fields</div>${S.cfg.fields.map((f, i) => (f.t === 'Dropdown' ? F(f.n, 'cf' + i, { v: (v.custom || {})[f.n] || '', opts: f.opts.split(',').map((x) => x.trim()), blank: 'Select', req: f.req }) : F(f.n, 'cf' + i, { v: (v.custom || {})[f.n] || '', req: f.req }))).join('')}` : ''}
    ${F('Internal notes', 'notes', { t: 'textarea', v: v.notes, full: 1 })}</div>`,
   };
 };
+// Programmes for the lead's branch; an edited lead keeps showing its current programme
+function leadProgOpts(branch, cur) {
+  const o = optProgs(branch);
+  if (cur && !o.some((x) => x[0] === cur)) o.unshift([cur, PNAME(cur) + ' (not offered at this branch)']);
+  return o;
+}
 CHG.leadBranch = (el) => {
   const f = el.form,
     c = f.querySelector('[name=cslr]');
+  const pg = f.querySelector('[name=prog]');
+  if (pg) {
+    const keep = pg.value;
+    const o = optProgs(el.value);
+    pg.innerHTML =
+      '<option value="">' +
+      (o.length ? 'Select programme' : 'No programmes at this branch') +
+      '</option>' +
+      o.map((x) => `<option value="${esc(x[0])}">${esc(x[1])}</option>`).join('');
+    pg.value = o.some((x) => x[0] === keep) ? keep : '';
+  }
   if (c && !c.disabled) {
     const cur = c.value;
     c.innerHTML =
@@ -140,7 +157,7 @@ SUB.leadForm = (d, form) => {
     l.em = !!d.em;
     l.dob = d.dob;
     if (d.dob) l.age = age(d.dob);
-    l.cat !== d.cat && changeCat(l, d.cat, '');
+    d.cat && l.cat !== d.cat && changeCat(l, d.cat, '');
     l.custom = cust;
     addEv(l, 'sys', 'Lead details edited' + (ch.length ? ' (' + ch.join(', ') + ')' : ''));
     addAudit('Lead edited', l.id, ch.join(', ') || 'consents/fields');
@@ -189,7 +206,7 @@ MODALS.simCapture = (m) => ({
   title: 'Simulate website / Meta lead capture',
   form: 'simCapture',
   ok: 'Capture lead',
-  body: `<div class="banner">${ic('alert')}Simulation only – no website or Meta integration is connected. This creates a lead the way an enabled integration would, then applies the routing rules.</div><div class="fgrid">${F('Source', 'src', { opts: S.cfg.sources.filter((s) => !['Walk-in', 'Telephony', 'Referral', 'Manual'].includes(s.n)).map((s) => [s.n, s.n + (s.en ? '' : ' (disabled)')]), v: 'Website' })}${F('Branch', 'branch', { opts: optBranches().filter((b) => S.branches.find((x) => x.id === b[0]).status === 'Operating'), v: optBranches()[0][0] })}${F('Programme', 'prog', { opts: optProgs(), v: 'ROB' })}${F('Category', 'cat', { opts: CATS.slice(0, 3), v: 'Hot' })}<div class="f full">${CK('WhatsApp consent given', 'wa', true)}${CK('Email consent given', 'em', true)}</div></div>`,
+  body: `<div class="banner">${ic('alert')}Simulation only – no website or Meta integration is connected. This creates a lead the way an enabled integration would, then applies the routing rules.</div><div class="fgrid">${F('Source', 'src', { opts: S.cfg.sources.filter((s) => !['Walk-in', 'Telephony', 'Referral', 'Manual'].includes(s.n)).map((s) => [s.n, s.n + (s.en ? '' : ' (disabled)')]), v: 'Website' })}${F('Branch', 'branch', { opts: optBranches().filter((b) => S.branches.find((x) => x.id === b[0]).status === 'Operating'), v: optBranches()[0][0] })}${F('Programme', 'prog', { opts: optProgs(), v: 'ROB' })}<div class="f full">${CK('WhatsApp consent given', 'wa', true)}${CK('Email consent given', 'em', true)}</div></div>`,
 });
 SUB.simCapture = (d, form) => {
   const s = S.cfg.sources.find((x) => x.n === d.src);
@@ -219,7 +236,6 @@ SUB.simCapture = (d, form) => {
       prog: d.prog,
       src: d.src,
       camp,
-      cat: d.cat,
       wa: !!d.wa,
       em: !!d.em,
       school: '',
@@ -286,21 +302,26 @@ MODALS.bulkCat = (m) => ({
   title: 'Change category for ' + Object.keys(S_sel).length + ' lead(s)',
   form: 'bulkCat',
   ok: 'Apply',
-  body: `<div class="fgrid">${F('New category', 'cat', { opts: CATS, req: 1 })}${F('Reason (required for Not Interested)', 'reason', { opts: S.cfg.life.niReasons, blank: 'Select reason' })}</div>`,
+  body: `<div class="fgrid">${F('New category', 'cat', { opts: CATS.filter((c) => c !== 'New'), blank: 'Select category', req: 1, chg: 'catPick' })}<div id="lostbox" style="display:none">${F('Lost reason', 'reason', { opts: S.cfg.life.lostReasons, blank: 'Select reason', req: 1, full: 1 })}${F('Remarks', 'remarks', { t: 'textarea', full: 1 })}</div></div>`,
 });
 SUB.bulkCat = (d, f) => {
-  if (d.cat === 'Not Interested' && !d.reason) {
-    clearErrs(f);
-    setErr(f, 'reason', 'Reason is mandatory for Not Interested');
+  clearErrs(f);
+  if (!d.cat) {
+    setErr(f, 'cat', 'Choose a category');
     return;
   }
+  if (d.cat === LOST_CAT && !d.reason) {
+    setErr(f, 'reason', 'Choose the lost reason');
+    return;
+  }
+  const lost = d.cat === LOST_CAT;
   Object.keys(S_sel).forEach((id) => {
     const l = leadById(id);
-    if (l.status === 'Open') changeCat(l, d.cat, d.reason);
+    if (l.status === 'Open') changeCat(l, d.cat, lost ? d.reason : '', lost ? String(d.remarks || '').trim() : '');
   });
   S_sel = {};
   closeModal();
-  toast('Category updated', 'ok');
+  toast(lost ? 'Leads marked as lost' : 'Category updated', 'ok');
 };
 ACT.openSimCapture = () => openModal('simCapture', {});
 ACT.bulkAssign = () => openModal('bulkAssign', {});

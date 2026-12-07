@@ -42,8 +42,9 @@ function filteredLeads() {
   const u = me();
   if (p === 'mine') ls = ls.filter((l) => l.cslr === u.id);
   else if (p === 'unassigned') ls = ls.filter((l) => !l.cslr && l.status === 'Open');
-  else if (['Hot', 'Warm', 'Cold'].includes(p)) ls = ls.filter((l) => l.cat === p && l.status === 'Open');
-  else if (['Not Interested', 'No Response'].includes(p)) ls = ls.filter((l) => l.cat === p);
+  else if (['New', 'Hot', 'Warm', 'Cold'].includes(p)) ls = ls.filter((l) => l.cat === p && l.status === 'Open');
+  else if (p === LOST_CAT) ls = ls.filter((l) => l.cat === LOST_CAT || l.cat === 'Not Interested' || l.status === 'Lost');
+  else if (p === 'No Response') ls = ls.filter((l) => l.cat === p);
   const q = (F.q || '').toLowerCase();
   return ls.filter(
     (l) =>
@@ -67,10 +68,11 @@ const PRESET_T = {
   all: 'All Leads',
   mine: 'My Leads',
   unassigned: 'Unassigned Leads',
+  New: 'New Leads – not contacted yet',
   Hot: 'Hot Leads',
   Warm: 'Warm Leads',
   Cold: 'Cold Leads',
-  'Not Interested': 'Not Interested',
+  'Lost Lead': 'Lost Leads',
   'No Response': 'No Response',
 };
 let S_sel = {};
@@ -100,10 +102,11 @@ PAGES.leads = (rt) => {
     ['all', 'All leads'],
     ['mine', 'My leads'],
     ['unassigned', 'Unassigned'],
+    ['New', 'New (not contacted)'],
     ['Hot', 'Hot'],
     ['Warm', 'Warm'],
     ['Cold', 'Cold'],
-    ['Not Interested', 'Not interested'],
+    ['Lost Lead', 'Lost leads'],
     ['No Response', 'No response'],
   ]
     .map((a) => `<option value="${a[0]}"${p === a[0] ? ' selected' : ''}>${a[1]}</option>`)
