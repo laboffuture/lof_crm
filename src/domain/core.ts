@@ -64,7 +64,7 @@ export async function notify(repo: Repo, n: Parameters<typeof newNotification>[1
   return repo.create('notification', await newNotification(repo, n));
 }
 /** Lead sources with no first-call SLA: a Manual lead is created by staff while the family is at the lab. Other follow-ups are unchanged. */
-export const SLA_EXEMPT_SOURCES = ['Manual'];
+export const SLA_EXEMPT_SOURCES = ['Walk-in', 'Manual']; // 'Manual' is the old name of 'Walk-in'
 export const needsFirstCall = (l: any) => !SLA_EXEMPT_SOURCES.includes(l?.src);
 
 export const addEv = (l: any, type: string, text: string, by = 'System') => {

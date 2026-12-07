@@ -25,7 +25,7 @@ describe('bulk lead import', () => {
     const made = await leadsNamed('Import Kid');
     expect(made).toHaveLength(100);
     const one = made.find((l) => l.student === 'Import Kid 1');
-    expect(one).toMatchObject({ branch: 'KRM', prog: 'ROB', status: 'Open', stage: 'New Lead', src: 'Manual', cat: 'Warm', dob: '2014-05-31', camp: 'Bulk import' });
+    expect(one).toMatchObject({ branch: 'KRM', prog: 'ROB', status: 'Open', stage: 'New Lead', src: 'Walk-in', cat: 'Warm', dob: '2014-05-31', camp: 'Bulk import' });
     expect(go.body.results[0]).toMatchObject({ status: 'created', id: one.id });
     // no automatic welcome messages unless chosen; one summary notification instead of 100
     expect((await t.sql("SELECT id FROM docs WHERE type='comm'")).length).toBe(before);

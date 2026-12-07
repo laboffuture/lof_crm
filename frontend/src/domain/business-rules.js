@@ -60,6 +60,7 @@ function createLead(d, by) {
     prog: d.prog,
     src: d.src,
     camp: d.camp || '—',
+    ...(d.src === 'Referral' && d.refName ? { refBy: d.refBy, refName: d.refName } : {}),
     cat: d.cat || 'Warm',
     stage: 'New Lead',
     cslr: null,
@@ -86,7 +87,11 @@ function createLead(d, by) {
   l.events.push({
     at: l.enq,
     type: 'sys',
-    text: 'Lead created from ' + l.src + (l.camp && l.camp !== '—' ? ' · ' + l.camp : ''),
+    text:
+      'Lead created from ' +
+      l.src +
+      (l.refName ? ' (' + l.refBy + ': ' + l.refName + ')' : '') +
+      (l.camp && l.camp !== '—' ? ' · ' + l.camp : ''),
     by: by || 'System',
   });
   let rt = null;
@@ -164,7 +169,7 @@ function createLead(d, by) {
     if (!blocked)
       l.events.push({ at: nowIso(), type: 'msg', text: t.ch + ' "' + t.n + '" queued (simulated)', by: 'System' });
   });
-  if (l.cslr && l.src !== 'Manual')
+  if (l.cslr && !SLA_EXEMPT_SRC.includes(l.src))
     S.tasks.push({
       id: 'T-' + S.seq.task++,
       lead: id,
@@ -225,7 +230,10 @@ function openTask(l) {
     .filter((t) => t.lead === l.id && t.status === 'Pending')
     .sort((a, b) => new Date(a.due) - new Date(b.due))[0];
 }
-function fuOwner(l) { const u = me(); return u && u.role === 'Counsellor' ? u.id : l.cslr }
+function fuOwner(l) {
+  const u = me();
+  return u && u.role === 'Counsellor' ? u.id : l.cslr;
+}
 
 function syncNext(l) {
   const t = openTask(l);

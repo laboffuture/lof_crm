@@ -81,7 +81,7 @@ export async function importLeads(repo: Repo, user: User, rows: any[], o: Import
     const catIn = txt(r.cat || D.cat || 'Warm');
     const cat = ['Hot', 'Warm', 'Cold'].find((c) => c.toLowerCase() === catIn.toLowerCase());
     if (!cat) errs.push(`Category "${catIn}" must be Hot, Warm or Cold`);
-    const srcIn = txt(r.src || D.src || 'Manual', 60);
+    const srcIn = txt(r.src || D.src || 'Walk-in', 60);
     const src = sources.find((s) => s.toLowerCase() === srcIn.toLowerCase());
     if (!src) errs.push(`Source "${srcIn}" is not an enabled lead source (${sources.join(', ')})`);
 

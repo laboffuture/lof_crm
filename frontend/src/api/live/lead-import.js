@@ -490,7 +490,7 @@ function impState() {
       opts: {
         branch: brs.length === 1 ? brs[0][0] : '',
         prog: '',
-        src: 'Manual',
+        src: 'Walk-in',
         cat: 'Warm',
         send: false,
         dups: false,
