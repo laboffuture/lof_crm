@@ -427,7 +427,7 @@ window.lofLeadTemplate = function () {
     [
       'Counsellor is optional – leads without one are assigned by the routing rules. Write the name only, e.g. Priya Nair.',
     ],
-    ['Valid names are on the "Valid values" sheet. At most 500 rows per file.'],
+    ['Valid names are on the "Valid values" sheet. At most 2000 rows per file.'],
   ];
   var M = 'http://schemas.openxmlformats.org/',
     ws = M + 'officeDocument/2006/relationships/worksheet',
@@ -661,7 +661,7 @@ MODALS.leadImport = function (m) {
     title: 'Import leads from Excel',
     size: 'lg',
     body:
-      '<p class="sm" style="margin-top:0">Upload an Excel (<b>.xlsx</b>) or <b>CSV</b> file with one lead per row – up to 500 at a time. <b>Student name</b>, <b>Parent name</b> and <b>Mobile</b> are required. Every row is checked first; nothing is created until you confirm.</p>' +
+      '<p class="sm" style="margin-top:0">Upload an Excel (<b>.xlsx</b>) or <b>CSV</b> file with one lead per row – up to 2000 at a time. <b>Student name</b>, <b>Parent name</b> and <b>Mobile</b> are required. Every row is checked first; nothing is created until you confirm.</p>' +
       '<p><button class="btn" data-act="impTemplate">' +
       ic('download') +
       ' Download Excel template</button></p>' +
@@ -708,8 +708,8 @@ CHG.impFile = function (el) {
     })
     .then(function (x) {
       if (!x.leads.length) throw new Error('The sheet has column names but no leads below them');
-      if (x.leads.length > 500)
-        throw new Error('The sheet has ' + x.leads.length + ' rows – at most 500 per file, split it');
+      if (x.leads.length > 2000)
+        throw new Error('The sheet has ' + x.leads.length + ' rows – at most 2000 per file, split it');
       st.leads = x.leads;
       st.unknown = x.unknown;
       st.file = f.name;

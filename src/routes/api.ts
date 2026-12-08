@@ -225,7 +225,7 @@ api.post('/leads/:id/remarks', async (c) => {
 api.post('/leads/import', async (c) => {
   need(c, 'leads', 'C');
   const raw = await c.req.text();
-  if (raw.length > 3_000_000) throw new HttpError(413, 'The file is too large');
+  if (raw.length > 10_000_000) throw new HttpError(413, 'The file is too large');
   let body: any;
   try {
     body = JSON.parse(raw);

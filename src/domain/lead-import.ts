@@ -5,7 +5,7 @@ import type { User } from '../types';
 import { normPhone } from '../lib/indexing';
 import { addAudit, createLead, findDup, notify } from './core';
 
-export const IMPORT_MAX = 500;
+export const IMPORT_MAX = 2000;
 
 export interface ImportOptions {
   defaults?: { branch?: string; prog?: string; src?: string; cat?: string };

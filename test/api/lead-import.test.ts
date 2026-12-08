@@ -75,7 +75,7 @@ describe('bulk lead import', () => {
     expect((await imp({ rows: rows(1) }, USERS.khalid)).status).toBe(403); // Management: view-only on leads
     const other = await imp({ rows: [{ ...rows(1)[0], branch: 'Sports City' }] }); // Hassan works at Al Karama
     expect(other.body.results[0].message).toMatch(/no access/);
-    expect((await imp({ rows: rows(501) })).status).toBe(413);
+    expect((await imp({ rows: rows(2001) })).status).toBe(413);
     expect((await imp({ rows: [] })).status).toBe(400);
   });
 
@@ -106,6 +106,12 @@ describe('bulk lead import', () => {
     expect(parseReceived('20/11/2026')).toBeNull();
     expect(parseReceived('20/11/2026 25:00:00')).toBeNull();
   });
+
+  it('imports a sheet of 2000 rows', async () => {
+    const r = await imp({ rows: rows(2000), dryRun: true });
+    expect(r.status, r.text).toBe(200);
+    expect(r.body.summary).toMatchObject({ total: 2000, ready: 2000, errors: 0 });
+  }, 60000);
 
   it('reads the usual date formats', () => {
     expect(parseDay('2014-05-31')).toBe('2014-05-31');
