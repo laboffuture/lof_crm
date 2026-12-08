@@ -43,7 +43,7 @@ var IMP_COLS = [
   ['email', 'E-mail', ['email', 'emailaddress', 'parentemail', 'mail', 'emailid']],
   ['branch', 'Branch', ['branch', 'centre', 'center', 'location']],
   ['prog', 'Programme', ['programme', 'program', 'course', 'interestedprogramme', 'interestedin']],
-  ['cat', 'Category', ['category', 'leadcategory']],
+  ['cat', 'Category', ['category', 'leadcategory', 'categories', 'leadtype', 'leadtemperature', 'temperature']],
   ['dob', 'Date of birth', ['dateofbirth', 'dob', 'birthdate', 'birthday']],
   ['age', 'Age', ['age']],
   ['school', 'School', ['school', 'schoolname']],
@@ -400,7 +400,7 @@ window.lofLeadTemplate = function () {
       })
     );
   });
-  var cats = ['Hot', 'Warm', 'Cold'],
+  var cats = ['New', 'Hot', 'Warm', 'Cold', 'Lost Lead'],
     yn = ['Yes', 'No'];
   var lists = [['Branch', 'Programme', 'Category', 'Source', 'Counsellor (branch)', 'Consent']];
   for (var i = 0; i < Math.max(brs.length, progs.length, cats.length, srcs.length, cs.length, 2); i++) {
@@ -425,6 +425,7 @@ window.lofLeadTemplate = function () {
     ],
     ['Branch and Source can be left empty – the values chosen in the import window are used.'],
     ['Programme is optional – a lead without one is assigned by branch, and the counsellor chooses the programme later.'],
+    ['Category: New, Hot, Warm, Cold or Lost Lead, as in your data. Empty = New. Lost Lead rows are imported as lost.'],
     ['Date of birth as 31/05/2014. Consent columns: Yes or No (empty = Yes).'],
     [
       'Counsellor is optional – leads without one are assigned by the routing rules. Write the name only, e.g. Priya Nair.',
@@ -514,7 +515,7 @@ function impState() {
         branch: brs.length === 1 ? brs[0][0] : '',
         prog: '',
         src: 'Walk-in',
-        cat: 'Warm',
+        cat: '',
         send: false,
         dups: false,
       },
@@ -575,7 +576,7 @@ MODALS.leadImport = function (m) {
       return bdg(k[0], k[1]) + ' <span class="muted xs">' + esc(r.message) + '</span>';
     };
     var tbl = show.length
-      ? '<div style="max-height:52vh;overflow:auto;border:1px solid var(--line);border-radius:8px"><table class="tbl"><thead><tr><th>Row</th><th>Student</th><th>Parent</th><th>Mobile</th><th>Branch</th><th>Programme</th><th>Check</th></tr></thead><tbody>' +
+      ? '<div style="max-height:52vh;overflow:auto;border:1px solid var(--line);border-radius:8px"><table class="tbl"><thead><tr><th>Row</th><th>Student</th><th>Parent</th><th>Mobile</th><th>Branch</th><th>Programme</th><th>Category</th><th>Check</th></tr></thead><tbody>' +
         show
           .map(function (r) {
             return (
@@ -591,6 +592,8 @@ MODALS.leadImport = function (m) {
               esc(r.branch) +
               '</td><td>' +
               esc(r.prog) +
+              '</td><td>' +
+              (r.cat ? catB(r.cat) : '') +
               '</td><td>' +
               badge(r) +
               '</td></tr>'

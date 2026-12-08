@@ -147,6 +147,22 @@ describe('bulk lead import', () => {
     expect(l.events.some((e: any) => /No programme yet/.test(e.text))).toBe(true);
   });
 
+  it('keeps the category from the sheet (empty = New) and refuses unknown ones', async () => {
+    const base = (row: number, cat: string) => ({ row, enq: '20/11/2026 19:09:12', student: `Cat Kid ${row}`, parent: `Cat Parent ${row}`, phone: `+971 55 11400${row}0`, branch: 'KRM', prog: 'ROB', cat });
+    const r = await imp({ dryRun: false, rows: [base(2, 'Hot'), base(3, 'warm'), base(4, 'COLD'), base(5, ''), base(6, 'Not Interested'), base(7, 'Lukewarm')] });
+    const by = Object.fromEntries(r.body.results.map((x: any) => [x.row, x]));
+    expect(by[7].message).toMatch(/Category "Lukewarm" is not valid/);
+    const cat = async (row: number) => (await leadsNamed(`Cat Kid ${row}`))[0];
+    expect((await cat(2)).cat).toBe('Hot');
+    expect((await cat(3)).cat).toBe('Warm');
+    expect((await cat(4)).cat).toBe('Cold');
+    expect((await cat(5)).cat).toBe('New');
+    expect(await cat(6)).toMatchObject({ cat: 'Lost Lead', status: 'Lost', lostReason: 'Imported as lost lead' });
+    // a lost lead gets no first-call task
+    const tasks = await t.sql<any>("SELECT data FROM docs WHERE type='task' AND json_extract(data,'$.lead')=?", (await cat(6)).id);
+    expect(tasks).toHaveLength(0);
+  });
+
   it('reads the usual date formats', () => {
     expect(parseDay('2014-05-31')).toBe('2014-05-31');
     expect(parseDay('31/05/2014')).toBe('2014-05-31');
