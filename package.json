@@ -21,11 +21,13 @@
   },
   "dependencies": {
     "hono": "^4.9.0",
+    "libphonenumber-js": "^1.13.17",
     "pdf-lib": "1.17.1"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261006.1",
     "@types/node": "^22.0.0",
+    "country-flag-icons": "^1.6.20",
     "esbuild": "^0.28.2",
     "prettier": "^3.3.3",
     "typescript": "^5.6.0",

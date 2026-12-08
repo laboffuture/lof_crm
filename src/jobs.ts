@@ -103,7 +103,8 @@ export async function cron(env: Env, waitUntil: (p: Promise<unknown>) => void) {
 
   // LMS call auto-retry
   const retryMin = cfg.integ?.lms?.retryMin ?? 15, retryMax = cfg.integ?.lms?.retryMax ?? 3;
-  const waiting = await repo.many<any>('moodle_sync', "status='Awaiting Payment' AND json_extract(data,'$.contract')=?", [LMS_CONTRACT]);
+  // Use the enrolment's contract below. Older sandbox copies did not put it on the call.
+  const waiting = await repo.many<any>('moodle_sync', "status='Awaiting Payment'");
   for (const id of new Set<string>(waiting.map((m) => m.enr))) {
     const order = await repo.get<any>('enrollment', id);
     if (order?.lmsContract !== LMS_CONTRACT) continue;
@@ -134,7 +135,7 @@ export async function cron(env: Env, waitUntil: (p: Promise<unknown>) => void) {
   const pays = await repo.many<any>('payment', "json_extract(data,'$.erp.error') IS NOT NULL");
   for (const p of pays) if ((p.erp.attempts || 0) < 5) jobs.push({ kind: 'erp_payment', id: p.id });
 
-  // Links past their 24 hours stop working (reminder links have no time limit – the next reminder replaces them)
+  // Expire checkout links at their stored deadline. Reminder links have no deadline.
   await env.DB.prepare("UPDATE payment_links SET status='expired' WHERE status='created' AND expires_at IS NOT NULL AND expires_at < ?").bind(nowIso()).run();
 
   // Telr reconciliation (Telr's transaction advice is optional, so poll open orders – and ones closed on our side

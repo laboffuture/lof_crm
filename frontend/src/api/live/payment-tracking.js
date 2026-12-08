@@ -21,26 +21,76 @@ window.canSeeLinks = canSeeLinks;
     ['payLinks', 'Payment links', 'link', '*plinks'],
   );
 })();
+const PL_PAGE_SIZE = 15;
+function paymentLinkList() {
+  return (S.paymentLinkList ||= { page: 1, sort: 'created', direction: 'desc', request: 0 });
+}
+function invalidatePaymentLinks() {
+  const list = S.paymentLinkList;
+  if (!list) return;
+  clearTimeout(list.timer);
+  list.request++;
+  list.at = 0;
+  list.loading = false;
+  if (S.route.page === 'payLinks') loadPL();
+}
 function loadPL() {
   const owner = S;
   if (!owner) return;
-  const cache = (owner.paymentLinkList ||= { items: null, own: false, loading: false, at: 0, error: '' });
-  if (cache.loading) return;
-  cache.loading = true;
-  cache.error = '';
-  req('GET', '/payments/link-list')
+  const list = paymentLinkList();
+  clearTimeout(list.timer);
+  const request = ++list.request;
+  const params = new URLSearchParams({
+    limit: PL_PAGE_SIZE,
+    offset: (list.page - 1) * PL_PAGE_SIZE,
+    status: S.plF || '',
+    q: S.plQ || '',
+    sort: list.sort,
+    direction: list.direction,
+  });
+  list.loading = true;
+  list.error = '';
+  req('GET', '/payments/link-list?' + params)
     .then((r) => {
-      cache.items = r.items || [];
-      cache.own = !!r.own;
+      if (request !== list.request || S !== owner) return;
+      const lastPage = Math.max(1, Math.ceil(r.total / PL_PAGE_SIZE));
+      if (list.page > lastPage) {
+        list.page = lastPage;
+        loadPL();
+        return;
+      }
+      list.data = r;
     })
     .catch((e) => {
-      if (e.message !== 'Signed out') cache.error = e.message;
+      if (request === list.request && e.message !== 'Signed out') list.error = e.message;
     })
     .finally(() => {
-      cache.at = Date.now();
-      cache.loading = false;
-      if (S === owner) safeRender();
+      if (request !== list.request) return;
+      list.at = Date.now();
+      list.loading = false;
+      if (S === owner && S.route.page === 'payLinks') {
+        if (!S.modal && document.activeElement?.id === 'plQ') render();
+        else safeRender();
+      }
     });
+}
+function changePL(page, delay = 0) {
+  const owner = S;
+  const list = paymentLinkList();
+  list.page = page;
+  list.data = null;
+  list.error = '';
+  if (delay) {
+    clearTimeout(list.timer);
+    list.request++;
+    list.loading = true;
+    list.timer = setTimeout(() => {
+      if (S === owner) loadPL();
+    }, delay);
+  } else {
+    loadPL();
+    render();
+  }
 }
 var PL_KIND = {
   opp: 'Opportunity – enrols on payment',
@@ -66,56 +116,70 @@ function plStatus(x) {
 }
 CHG.plF = function (el) {
   S.plF = el.value;
-  render();
+  changePL(1);
 };
 INP.plQ = function (el) {
   S.plQ = el.value;
-  render();
+  changePL(1, 250);
 };
 ACT.plRefresh = function () {
   loadPL();
+  render();
 };
+ACT.plPage = function (d) {
+  changePL(Number(d.p));
+};
+ACT.plSort = function (d) {
+  const list = paymentLinkList();
+  list.direction = list.sort === d.key && list.direction === 'asc' ? 'desc' : 'asc';
+  list.sort = d.key;
+  changePL(1);
+};
+function plSortHeader(list, key, label) {
+  const arrow = list.sort === key ? (list.direction === 'asc' ? ' ▲' : ' ▼') : '';
+  return `<button class="btn sm" data-act="plSort" data-key="${key}">${label}${arrow}</button>`;
+}
+function plSendHistory(x) {
+  const history = x.sendHistory || [];
+  if (!history.length) return '<span class="muted xs">No send recorded in the CRM</span>';
+  const event = (send) => `
+    <div>${esc(send.via || '—')} · ${fD(send.at)}, ${fT(send.at)}${send.status ? ' · ' + esc(send.status) : ''}</div>
+    <div class="muted xs">By ${esc(send.by || '—')}${send.recipient ? ' · To ' + esc(send.recipient) : ''}${send.to ? ' · ' + esc(send.to) : ''}</div>`;
+  return (
+    event(history[0]) +
+    (x.sends > 1
+      ? `
+    <details class="xs">
+      <summary>Send history (${x.sends})</summary>
+      <ul>${history.map((send) => '<li>' + event(send) + '</li>').join('')}</ul>
+      ${history.length < x.sends ? '<div class="muted">Earlier sends were counted before recipient history was recorded.</div>' : ''}
+    </details>`
+      : '')
+  );
+}
 
 PAGES.payLinks = function () {
   if (!canSeeLinks()) return ph('Payment links', '') + emptyBox('No access', 'Your role cannot see payment links.');
-  const PL = (S.paymentLinkList ||= { items: null, own: false, loading: false, at: 0, error: '' });
+  const PL = paymentLinkList();
   if (!PL.loading && (!PL.at || Date.now() - PL.at > 60_000)) loadPL();
-  var all = PL.items || [],
-    f = S.plF || '',
-    q = String(S.plQ || '')
-      .toLowerCase()
-      .trim();
-  var group = function (x) {
-    return x.status === 'paid' ? 'paid' : x.status === 'created' ? 'open' : 'unpaid';
-  };
-  var rows = all.filter(function (x) {
-    if (f && group(x) !== f) return false;
-    if (!q) return true;
-    return [x.id, x.student, x.parent, x.phone, x.email, x.createdBy, x.sentBy, x.opp, x.enrollment, x.receipt].some(
-      function (v) {
-        return (
-          String(v || '')
-            .toLowerCase()
-            .indexOf(q) >= 0
-        );
-      },
-    );
-  });
-  // collected = paid through a link and not cancelled afterwards
-  var paid = all.filter(function (x) {
-    return x.status === 'paid' && x.paymentStatus !== 'Cancelled';
-  });
-  var sum = paid.reduce(function (a, x) {
-    return a + toAED(x.amount, x.currency);
-  }, 0);
+  const data = PL.data;
+  const f = S.plF || '';
+  const sum = data?.totals.collected.reduce((total, x) => total + toAED(x.amount, x.currency), 0) || 0;
   var cols = [
     {
-      h: 'Shared',
-      s: function (x) {
-        return x.createdAt;
-      },
+      h: plSortHeader(PL, 'created', 'Created'),
       f: function (x) {
-        return fDT(x.createdAt) + '<div class="muted xs">by ' + esc(x.createdBy || '—') + '</div>';
+        return (
+          fD(x.createdAt) +
+          ', ' +
+          fT(x.createdAt) +
+          '<div class="muted xs">by ' +
+          esc(x.createdBy || '—') +
+          '</div><div class="mono xs">' +
+          esc(x.id) +
+          '</div>' +
+          (x.sandbox ? bdg('Sandbox', 'info') : '')
+        );
       },
     },
     {
@@ -148,29 +212,15 @@ PAGES.payLinks = function () {
       },
     },
     {
-      h: 'Amount',
+      h: plSortHeader(PL, 'amount', 'Amount'),
       r: 1,
-      s: function (x) {
-        return toAED(x.amount, x.currency);
-      },
       f: function (x) {
         return money(x.amount, x.currency);
       },
     },
     {
-      h: 'Sent',
-      f: function (x) {
-        return x.sentAt
-          ? esc(x.sentVia || '') +
-              ' · ' +
-              fDT(x.sentAt) +
-              '<div class="muted xs">by ' +
-              esc(x.sentBy || '—') +
-              (x.sentTo ? ' to ' + esc(x.sentTo) : '') +
-              (x.sends > 1 ? ' · sent ' + x.sends + ' times' : '') +
-              '</div>'
-          : '<span class="muted xs">Not sent from the CRM (link copied, or not sent yet)</span>';
-      },
+      h: 'Last send',
+      f: plSendHistory,
     },
     {
       h: 'Paid?',
@@ -195,13 +245,9 @@ PAGES.payLinks = function () {
       h: '',
       f: function (x) {
         return x.status === 'created'
-          ? '<button class="btn sm" data-act="copy" data-v="' +
-              esc(x.url) +
-              '">Copy</button> <button class="btn sm" data-act="plSend" data-id="' +
+          ? '<button class="btn sm" data-act="plOpen" data-id="' +
               esc(x.id) +
-              '" data-ch="WhatsApp">WhatsApp</button> <button class="btn sm" data-act="plSend" data-id="' +
-              esc(x.id) +
-              '" data-ch="Email">E-mail</button>'
+              '">Open link</button>'
           : '';
       },
     },
@@ -209,7 +255,7 @@ PAGES.payLinks = function () {
   var tools =
     '<input id="plQ" data-input="plQ" value="' +
     esc(S.plQ || '') +
-    '" placeholder="Search parent, student, mobile, link…" aria-label="Search payment links" style="min-width:240px">' +
+    '" placeholder="Search parent, contact, student or link…" maxlength="200" aria-label="Search payment links" style="min-width:240px">' +
     '<select data-change="plF" aria-label="Status"><option value="">All links</option><option value="open"' +
     (f === 'open' ? ' selected' : '') +
     '>Awaiting payment</option><option value="paid"' +
@@ -220,47 +266,45 @@ PAGES.payLinks = function () {
     '<button class="btn" data-act="plRefresh">' +
     ic('refresh') +
     ' Refresh</button>';
+  const summary = data
+    ? `
+    <div class="sum">
+      <div class="it"><small>Links</small><b>${data.totals.links}</b></div>
+      <div class="it"><small>Paid</small><b>${data.totals.paid}</b></div>
+      <div class="it"><small>Collected through links (AED equivalent)</small><b>${Math.round(sum).toLocaleString('en-US')}</b></div>
+      <div class="it"><small>Awaiting payment</small><b>${data.totals.open}</b></div>
+      <div class="it"><small>Not paid</small><b>${data.totals.unpaid}</b></div>
+    </div>`
+    : '';
+  const pages = Math.max(1, Math.ceil((data?.total || 0) / PL_PAGE_SIZE));
+  const pager = data?.total
+    ? `
+    <div class="pager" aria-label="Payment link history pagination">
+      <span>${data.offset + 1}–${data.offset + data.items.length} of ${data.total}</span>
+      <span class="row">
+        <button class="btn sm" data-act="plPage" data-p="${PL.page - 1}"${PL.page <= 1 || PL.loading ? ' disabled' : ''}>Previous</button>
+        <span>Page ${PL.page} / ${pages}</span>
+        <button class="btn sm" data-act="plPage" data-p="${PL.page + 1}"${PL.page >= pages || PL.loading ? ' disabled' : ''}>Next</button>
+      </span>
+    </div>`
+    : '';
+  const results = data
+    ? table('plinks', cols, data.items, {
+        all: true,
+        hidePager: true,
+        et: data.totals.links ? 'No links match' : 'No payment links yet',
+        ed: data.totals.links
+          ? 'Change the search or status filter.'
+          : 'Generated payment links appear here, including links that are still waiting to be sent.',
+      }) + pager
+    : PL.loading
+      ? '<p class="muted" role="status" style="padding:16px">Loading payment links…</p>'
+      : '';
   return (
-    ph(
-      'Payment links',
-      PL.own
-        ? 'The payment links you shared – whether each parent paid'
-        : 'Every payment link shared with parents – who sent it and whether it was paid',
-      tools,
-    ) +
-    '<div class="sum"><div class="it"><small>Links</small><b>' +
-    all.length +
-    '</b></div><div class="it"><small>Paid</small><b>' +
-    paid.length +
-    '</b></div><div class="it"><small>Collected through links (AED equivalent)</small><b>' +
-    Math.round(sum).toLocaleString('en-US') +
-    '</b></div><div class="it"><small>Awaiting payment</small><b>' +
-    all.filter(function (x) {
-      return x.status === 'created';
-    }).length +
-    '</b></div><div class="it"><small>Not paid</small><b>' +
-    all.filter(function (x) {
-      return group(x) === 'unpaid';
-    }).length +
-    '</b></div></div>' +
-    (PL.own
-      ? '<div class="banner" style="margin-bottom:12px">' +
-        ic('link') +
-        '<span>You see the payment links you created or sent. Centre Administrators, Reception and Management see all links of their branches.</span></div>'
-      : '') +
-    card(
-      '',
-      PL.items
-        ? table('plinks', cols, rows, {
-            ps: 15,
-            et: all.length ? 'No links match' : 'No payment links yet',
-            ed: all.length
-              ? 'Change the search or the status filter.'
-              : 'Links shared from an opportunity, from Payments → Collect or with instalment reminders appear here.',
-          })
-        : '<p class="muted" style="padding:16px">Loading payment links…</p>',
-      { np: 1 },
-    )
+    ph('Payment links', data?.own ? 'History of the links you created or sent.' : '', tools) +
+    summary +
+    (PL.error ? '<div class="banner warn" role="alert">' + esc(PL.error) + '</div>' : '') +
+    card('', results, { np: 1 })
   );
 };
 

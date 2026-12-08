@@ -4,7 +4,12 @@
 import { r2 } from './core';
 import type { Purchase, TrackItem, SkillsLabItem } from '../integrations/lms';
 
-export interface PayTerm { id: string; name: string; split: number[]; gap: number; minFirst: number; grace: number; active: boolean }
+// days (optional): due day of each instalment counted from the first payment, e.g. [0, 90, 150]; without it the
+// instalments are `gap` days apart.
+export interface PayTerm { id: string; name: string; split: number[]; gap: number; days?: number[]; minFirst: number; grace: number; active: boolean }
+/** Due day of instalment i (0 = the first payment), from `days` when set, otherwise every `gap` days. */
+export const termDay = (term: PayTerm | null | undefined, i: number) =>
+  Array.isArray(term?.days) && term!.days.length === term!.split?.length ? +term!.days[i] : i * (term?.gap || 0);
 export interface Instalment { n: number; due: string; pct: number; amt: number }
 export interface RefundRule { label: string; days: number; sessions: number; pct: number }
 export interface RefundCfg { rules: RefundRule[]; regFee: 'retain' | 'refund'; adminFee: Record<string, number>; tax: 'refund' | 'retain'; approver: string; confirmed?: boolean }
@@ -26,7 +31,13 @@ export function termProblem(t: any): string {
   const sp = t.split;
   if (!Array.isArray(sp) || !sp.length || sp.length > 12 || sp.some((x: unknown) => typeof x !== 'number' || !(x > 0))) return `${t.name}: each instalment must be more than 0% (1–12 instalments)`;
   if (Math.abs(sp.reduce((a: number, b: number) => a + b, 0) - 100) > 0.001) return `${t.name}: the split must add up to 100%`;
-  if (sp.length > 1 && !(+t.gap >= 1)) return `${t.name}: days between instalments must be at least 1`;
+  if (t.days != null) {
+    const d = t.days;
+    if (!Array.isArray(d) || d.length !== sp.length || d.some((x: unknown) => typeof x !== 'number' || !Number.isInteger(x) || x < 0 || x > 3650))
+      return `${t.name}: give one due day (0–3650) for each instalment`;
+    if (d[0] !== 0) return `${t.name}: the first instalment is due on day 0 (the first payment)`;
+    if (d.some((x: number, i: number) => i > 0 && x <= d[i - 1])) return `${t.name}: each instalment must be due after the one before`;
+  } else if (sp.length > 1 && !(+t.gap >= 1)) return `${t.name}: days between instalments must be at least 1`;
   if (!(+t.minFirst >= 0 && +t.minFirst <= 100)) return `${t.name}: minimum first instalment must be 0–100%`;
   if (sp[0] < +t.minFirst) return `${t.name}: the first instalment is below the minimum first instalment`;
   if (!(+t.grace >= 0)) return `${t.name}: grace days must be 0 or more`;
@@ -39,7 +50,7 @@ export function buildSched(term: PayTerm | null | undefined, total: number, date
   return sp.map((p, i) => {
     const amt = i === sp.length - 1 ? r2(total - acc) : r2((total * p) / 100);
     acc = r2(acc + amt);
-    return { n: i + 1, due: addDays(date, i * (term?.gap || 0)), pct: p, amt };
+    return { n: i + 1, due: addDays(date, termDay(term, i)), pct: p, amt };
   });
 }
 

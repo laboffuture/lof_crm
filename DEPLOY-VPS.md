@@ -125,6 +125,10 @@ listens on port 8788 under the pm2 name `lof-crm-uat`. It follows the `uat` bran
 If the *production* environment in GitHub only allows `main`, add `uat` under *Settings → Environments →
 production → Deployment branches*.
 
+The UAT process passes `APP_ENV=staging` to Wrangler at startup and keeps impersonation disabled.
+It reads the existing env file for Easebuzz sandbox credentials and the allowlisted UAT LMS endpoint.
+Sandbox checkout requires test mode, enabled payment and LMS integrations, and an eligible INR branch mapping.
+
 ## 5. Day to day
 
 ```bash

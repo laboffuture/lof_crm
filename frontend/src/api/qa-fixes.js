@@ -70,11 +70,13 @@ function deSim(h) {
       .replace(/ · integration <span class="badge warn">not connected – simulated<\/span>/g, '')
       .replace(
         /WhatsApp Business is not connected – messages are recorded as simulated\./g,
-        liveText(
-          'whatsapp',
-          'Messages are sent through WhatsApp Business.',
-          'WhatsApp is in mock mode – messages are logged but not delivered.',
-        ),
+        modeOf('gupshup') === 'live'
+          ? 'Templates mapped to Gupshup use the approved message content.'
+          : liveText(
+              'whatsapp',
+              'Messages are sent through WhatsApp Business.',
+              'WhatsApp is in mock mode – messages are logged but not delivered.',
+            ),
       )
       // Call logs: no telephony status banner (live/mock status is in Settings → Testing console)
       .replace(

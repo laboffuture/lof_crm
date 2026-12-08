@@ -50,6 +50,11 @@ function paymentEnrolment(e) {
   return { ...e, paid, payStatus: paid >= e.total - 0.005 ? 'Paid' : 'Partially paid', sandboxPayment: true };
 }
 const usesUatSandboxCheckout = (e) => e?.uatCheckout === true;
+function paymentMethodLabel(payment) {
+  const channel = payment.gateway ? 'Online' : 'Offline';
+  const method = payment.method;
+  return esc(method && method !== channel ? channel + ' · ' + method : channel);
+}
 function paymentRecordsForView() {
   const records = S.pay.filter((p) => !p.test || (S.paymentSandbox !== false && !enrById(p.enr)?.sandboxSource));
   return records.concat(S.checkoutPayments || []);

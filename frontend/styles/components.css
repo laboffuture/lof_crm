@@ -304,6 +304,67 @@ textarea:focus,
   gap: 12px 14px;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
 }
+.wiz-phone {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px;
+}
+.wiz-phone > input[type='tel'] {
+  min-width: 0;
+  width: 100%;
+}
+.wiz-country-trigger,
+.wiz-country-value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.wiz-country-trigger.btn {
+  justify-content: space-between;
+  padding: 6px 8px;
+  font-variant-numeric: tabular-nums;
+}
+.wiz-phone-flag {
+  --CountryFlagIcon-height: 15px;
+  flex: none;
+  border-radius: 2px;
+}
+.wiz-country-list {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 5px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--fg);
+  box-shadow: var(--shadow);
+}
+.wiz-country-list:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.wiz-country-list [role='option'] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.wiz-country-list [role='option']:hover,
+.wiz-country-list .is-active {
+  background: var(--accent-soft);
+}
+.wiz-country-list [aria-selected='true']::after {
+  content: '✓';
+  margin-left: auto;
+  color: var(--accent);
+}
 .f {
   display: flex;
   flex-direction: column;

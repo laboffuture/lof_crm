@@ -3,7 +3,7 @@ node_modules
 .wrangler
 .dev.vars
 .dev.vars.*
-!.dev.vars.example
+.dev.vars.example
 config/payments/*.env
 test-results
 playwright-report

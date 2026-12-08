@@ -2,6 +2,18 @@
 /* ---------- payment terms & instalments ---------- */
 const termById = (id) => (S.cfg.payTerms || []).find((t) => t.id === id);
 const termName = (id) => (termById(id) || { name: 'Full payment' }).name;
+// Due day of instalment i counted from the first payment: from term.days (e.g. 0, 90, 150) when set,
+// otherwise every term.gap days
+const termDay = (term, i) =>
+  term && Array.isArray(term.days) && term.days.length === (term.split || []).length
+    ? +term.days[i]
+    : i * ((term && term.gap) || 0);
+const termDaysText = (t) =>
+  t.split.length < 2
+    ? '—'
+    : Array.isArray(t.days) && t.days.length === t.split.length
+      ? 'Day ' + t.days.join(' / ')
+      : 'Every ' + t.gap + ' days';
 function buildSched(term, total, date) {
   const sp = term && term.split && term.split.length ? term.split : [100];
   let acc = 0;
@@ -9,7 +21,7 @@ function buildSched(term, total, date) {
     const last = i === sp.length - 1,
       amt = last ? r2(total - acc) : r2((total * p) / 100);
     acc = r2(acc + amt);
-    return { n: i + 1, due: addDays(date, i * ((term && term.gap) || 0)), pct: p, amt };
+    return { n: i + 1, due: addDays(date, termDay(term, i)), pct: p, amt };
   });
 }
 function instStatus(e) {
@@ -67,7 +79,12 @@ const termCheck = (t) => {
   if (Math.abs(sp.reduce((a, b) => a + b, 0) - 100) > 0.001)
     return 'The split must add up to 100% (now ' + r2(sp.reduce((a, b) => a + b, 0)) + '%)';
   if (sp.length > 12) return 'At most 12 instalments';
-  if (sp.length > 1 && !(t.gap >= 1)) return 'Days between instalments must be at least 1';
+  if (t.days) {
+    if (t.days.length !== sp.length || t.days.some((x) => !Number.isInteger(x) || x < 0 || x > 3650))
+      return 'Give one due day for each instalment (' + sp.length + ' numbers, e.g. 0, 90, 150)';
+    if (t.days[0] !== 0) return 'The first instalment is due on day 0 – the day of the first payment';
+    if (t.days.some((x, i) => i > 0 && x <= t.days[i - 1])) return 'Each instalment must be due after the one before';
+  } else if (sp.length > 1 && !(t.gap >= 1)) return 'Days between instalments must be at least 1';
   if (!(t.minFirst >= 0 && t.minFirst <= 100)) return 'Minimum first instalment must be 0–100%';
   if (sp[0] < t.minFirst)
     return 'The first instalment (' + sp[0] + '%) is below the minimum first instalment (' + t.minFirst + '%)';
@@ -89,7 +106,7 @@ CFG.payTerms = () => {
               `<b>${esc(t.name)}</b><div class="mono muted xs">${t.id}${t.id === S.cfg.payTermDefault ? ' · default' : ''}</div>`,
           },
           { h: 'Split', f: (t) => t.split.join(' / ') + ' %' },
-          { h: 'Days between', f: (t) => (t.split.length > 1 ? t.gap : '—'), r: 1 },
+          { h: 'Due (days after first payment)', f: (t) => termDaysText(t) },
           { h: 'Minimum first', f: (t) => t.minFirst + '%', r: 1 },
           { h: 'Grace days', f: (t) => t.grace, r: 1 },
           { h: 'Status', f: (t) => bdg(t.active ? 'Active' : 'Inactive', t.active ? 'ok' : '') },
@@ -129,7 +146,7 @@ MODALS.payTerm = (m) => {
     title: m.id ? 'Edit payment term – ' + t.name : 'Add payment term',
     form: 'payTerm',
     ok: 'Save term',
-    body: `<input type="hidden" name="oid" value="${m.id || ''}"><div class="fgrid">${F('Name', 'name', { v: t.name, req: 1 })}${F('Split (% per instalment)', 'split', { v: t.split.join(', '), req: 1, help: 'Comma separated, adds up to 100. Example: 40, 30, 30' })}${F('Days between instalments', 'gap', { t: 'number', min: 0, v: t.gap })}${F('Minimum first instalment (%)', 'minFirst', { t: 'number', min: 0, max: 100, v: t.minFirst })}${F('Grace days before overdue', 'grace', { t: 'number', min: 0, v: t.grace })}${F(
+    body: `<input type="hidden" name="oid" value="${m.id || ''}"><div class="fgrid">${F('Name', 'name', { v: t.name, req: 1 })}${F('Split (% per instalment)', 'split', { v: t.split.join(', '), req: 1, help: 'Comma separated, adds up to 100. Example: 40, 30, 30' })}${F('Due days after the first payment', 'days', { v: t.days && t.days.length ? t.days.join(', ') : '', help: 'One number per instalment, starting with 0. Example for 40, 30, 30: 0, 90, 150. Leave empty to use equal gaps.' })}${F('Days between instalments (when due days are empty)', 'gap', { t: 'number', min: 0, v: t.gap })}${F('Minimum first instalment (%)', 'minFirst', { t: 'number', min: 0, max: 100, v: t.minFirst })}${F('Grace days before overdue', 'grace', { t: 'number', min: 0, v: t.grace })}${F(
       'Status',
       'active',
       {
@@ -151,6 +168,12 @@ SUB.payTerm = (d, f) => {
       .filter(Boolean)
       .map(Number),
     gap: +d.gap || 0,
+    days: String(d.days || '').trim()
+      ? String(d.days)
+          .split(/[,\/ ]+/)
+          .filter(Boolean)
+          .map(Number)
+      : undefined,
     minFirst: +d.minFirst || 0,
     grace: +d.grace || 0,
     active: d.active === '1',
@@ -168,13 +191,15 @@ SUB.payTerm = (d, f) => {
       return;
     }
     Object.assign(o, t);
+    if (!t.days) delete o.days;
   } else {
+    if (!t.days) delete t.days;
     let n = T.length + 1;
     while (termById('PT' + n)) n++;
     T.push(Object.assign({ id: 'PT' + n }, t));
   }
   closeModal();
-  cfgSave('Payment term ' + t.name, t.split.join('/') + ' every ' + t.gap + ' days, grace ' + t.grace);
+  cfgSave('Payment term ' + t.name, t.split.join('/') + ' · ' + termDaysText(t) + ', grace ' + t.grace);
 };
 SUB.cfg_ptDefault = (d) => {
   S.cfg.payTermDefault = d.def;

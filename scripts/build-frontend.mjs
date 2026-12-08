@@ -57,7 +57,7 @@ async function minify(code, outName) {
   try {
     // No bundling and no output format: the files stay classic scripts, so top-level names that other
     // scripts use (render, go, S, PAGES …) are kept; only local names are shortened.
-    const r = await esbuild.build({ entryPoints: [tmp], write: false, minify: true, sourcemap: 'external', outfile: join(ASSETS, outName), legalComments: 'none', logLevel: 'silent', target: 'es2020' });
+    const r = await esbuild.build({ entryPoints: [tmp], write: false, minify: true, sourcemap: 'external', outfile: join(ASSETS, outName), legalComments: 'inline', logLevel: 'silent', target: 'es2020' });
     const file = r.outputFiles.find((f) => !f.path.endsWith('.map')), map = r.outputFiles.find((f) => f.path.endsWith('.map'));
     return { code: file.text, map: map.text };
   } finally { rmSync(tmp, { force: true }); }
@@ -70,8 +70,20 @@ export async function build({ demo = true, quiet = false } = {}) {
   rmSync(ASSETS, { recursive: true, force: true });
   mkdirSync(ASSETS, { recursive: true });
 
-  const cssSrc = concat(m.styles.map((f) => ({ name: 'styles/' + f, code: src('styles/' + f) })), true);
-  const appSrc = concat([{ text: "'use strict';" }, ...m.app.map((f) => ({ name: 'src/' + f, code: src('src/' + f) }))]);
+  const flagPackage = join(ROOT, 'node_modules', 'country-flag-icons');
+  const flagLicense = readFileSync(join(flagPackage, 'LICENSE'), 'utf8');
+  const flagCss = readFileSync(join(flagPackage, '3x2', 'flags.css'), 'utf8');
+  const cssSrc = concat([
+    { text: `/*!\n${flagLicense}\n*/\n${flagCss}` },
+    ...m.styles.map((f) => ({ name: 'styles/' + f, code: src('styles/' + f) })),
+  ], true);
+  const phoneLibrary = await esbuild.build({
+    stdin: { contents: "export { getCountries, getCountryCallingCode, parsePhoneNumberFromString } from 'libphonenumber-js/min';", resolveDir: ROOT },
+    bundle: true, format: 'iife', globalName: 'registrationPhone', minify: true, write: false, legalComments: 'inline', target: 'es2020',
+  });
+  const phoneLicense = readFileSync(join(ROOT, 'node_modules', 'libphonenumber-js', 'LICENSE'), 'utf8');
+  const appPrelude = [{ text: "'use strict';" }, { text: `/*!\n${phoneLicense}\n*/\n${phoneLibrary.outputFiles[0].text}` }];
+  const appSrc = concat([...appPrelude, ...m.app.map((f) => ({ name: 'src/' + f, code: src('src/' + f) }))]);
   const apiSrc = concat([{ text: "(function () {\n'use strict';\nif (!window.LOF_API) return;" }, ...m.api.map((f) => ({ name: 'src/' + f, code: src('src/' + f) })), { text: '})();' }]);
 
   const files = {};
@@ -95,7 +107,7 @@ export async function build({ demo = true, quiet = false } = {}) {
 
   if (demo) {
     // Single self-contained page for sharing a try-out (no server): demo mode forced, styles and scripts inline
-    const appDemo = concat([{ text: "'use strict';" }, ...m.app.map((f) => ({ name: 'src/' + f, code: f === 'config.js' ? 'window.LOF_API = null;' : src('src/' + f) }))]);
+    const appDemo = concat([...appPrelude, ...m.app.map((f) => ({ name: 'src/' + f, code: f === 'config.js' ? 'window.LOF_API = null;' : src('src/' + f) }))]);
     const js = (await minify(appDemo, 'demo.js')).code.replace(/\n?\/\/# sourceMappingURL=.*\s*$/, '');
     const css = (await minify(cssSrc, 'demo.css')).code.replace(/\n?\/\*# sourceMappingURL=.*\*\/\s*$/, '');
     const page = shell.replace('<title>Lab of Future CRM</title>', '<title>LOF CRM Demo</title>')

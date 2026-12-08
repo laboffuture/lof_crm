@@ -14,7 +14,7 @@ import { money } from '../domain/core';
 import { dispatch } from '../jobs';
 import { modeFor } from '../integrations/base';
 import { verifyHubSignature, parseWebhook } from '../integrations/whatsapp';
-import { parseGupshupSubmission } from '../integrations/gupshup';
+import { parseGupshupDelivery, parseGupshupSubmission } from '../integrations/gupshup';
 import { parseLeadgenWebhook, fetchLead, mapLead } from '../integrations/meta';
 import { parseStatus } from '../integrations/exotel';
 import { razorpayVerifyWebhook, telrCheck } from '../integrations/payments';
@@ -262,6 +262,40 @@ webhooks.post('/gupshup/leads', async (c) => {
   }
   await logInbound(c.env, 'gupshup', 'lead.submit', true, {}, { lead: reference }, reference, repo.isTest);
   return c.json({ ok: true, reference });
+});
+
+// ------------------------------------------------------------------ Gupshup Enterprise delivery reports
+webhooks.post('/gupshup/delivery/:pathToken?', async (c) => {
+  const secret = c.env.GUPSHUP_DELIVERY_WEBHOOK_SECRET;
+  if (!secret) throw new HttpError(503, 'Gupshup delivery callback is not configured');
+  const token = c.req.header('x-lof-gupshup-delivery-token') ?? c.req.param('pathToken') ?? c.req.query('token');
+  if (!token || !safeEqual(token, secret)) throw new HttpError(401, 'Invalid Gupshup delivery token');
+
+  const raw = await c.req.text();
+  if (raw.length > 65_536) throw new HttpError(413, 'Gupshup delivery body is too large');
+  const events = parseGupshupDelivery(raw, c.req.header('content-type') || '', c.env);
+  if (!events.length) return c.json({ ok: true, recorded: 0 });
+
+  const isTest = isTestReq(c) || !!c.env.GUPSHUP_DELIVERY_TEST_PHONE;
+  const provider = isTest ? 'gupshup-delivery-test' : 'gupshup-delivery';
+  const data = JSON.stringify(events);
+  // Save each event and its deduplication key together, including when callbacks are retried concurrently.
+  const [logged] = await c.env.DB.batch([
+    c.env.DB.prepare(`INSERT INTO integration_logs
+      (integration,direction,operation,mode,method,status,ok,response,error,ref,is_test)
+      SELECT 'gupshup','in','messages.delivery','live','POST',200,
+        json_extract(value,'$.status') <> 'FAILED', json_remove(value,'$.eventId'),
+        CASE WHEN json_extract(value,'$.status')='FAILED' THEN
+          COALESCE(NULLIF(json_extract(value,'$.cause'),''),'Delivery failed') ||
+          CASE WHEN json_extract(value,'$.code') <> '' THEN ' (' || json_extract(value,'$.code') || ')' ELSE '' END
+        END, json_extract(value,'$.messageId'), ?
+      FROM json_each(?) AS event WHERE NOT EXISTS (
+        SELECT 1 FROM webhook_events WHERE provider=? AND event_id=json_extract(event.value,'$.eventId')
+      )`).bind(isTest ? 1 : 0, data, provider),
+    c.env.DB.prepare(`INSERT OR IGNORE INTO webhook_events (provider,event_id)
+      SELECT ?, json_extract(value,'$.eventId') FROM json_each(?)`).bind(provider, data),
+  ]);
+  return c.json({ ok: true, recorded: logged.meta.changes });
 });
 
 // ------------------------------------------------------------------ LMS lead submissions
@@ -599,8 +633,8 @@ const parentPage = (c: any, title: string, msg: string, status = 200) => {
 };
 
 /**
- * The payment link parents receive. Paid → "Payment already done"; past its 24 hours, or replaced by the next
- * reminder → "Payment link expired"; otherwise on to the gateway's payment page.
+ * The payment link parents receive. Show settled, expired or replaced links in the CRM.
+ * Redirect open links to the gateway's checkout.
  */
 webhooks.get('/pay/l/:id', async (c) => {
   const id = c.req.param('id');

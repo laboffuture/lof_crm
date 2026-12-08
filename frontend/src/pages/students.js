@@ -192,7 +192,7 @@ PAGES.student = (rt) => {
               { h: 'Receipt', f: (p) => `<a data-act="receipt" data-id="${p.id}" class="mono">${p.rc}</a>` },
               { h: 'Enrolment', f: (p) => esc(p.sandboxEnrollmentId || p.enr) },
               { h: 'Amount', f: (p) => money(p.amt, p.cur), r: 1 },
-              { h: 'Method', f: (p) => p.method },
+              { h: 'Method', f: paymentMethodLabel },
               { h: 'Reference', f: (p) => esc(p.ref) },
               { h: 'Status', f: (p) => bdg(p.status, 'info') + (p.gateway?.provider === 'easebuzz-test' ? ' ' + bdg('Sandbox', 'warn') : '') },
             ],

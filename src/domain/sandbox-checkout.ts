@@ -63,7 +63,7 @@ export async function sandboxOrder(env: Env, repo: Repo, cfg: any, original: any
     order.ms = 'TST-MS-SANDBOX-' + key;
     const payload = lmsEnrolPayload(order, identity, program, cfg.lms, { programmeCode: program?.code, courseId: fee?.courseId });
     entries.push(await repo.createStmt('moodle_sync', {
-      id: order.ms, enr: id, stu: original.stu, op: 'enrol', status: 'Awaiting Payment', test: true,
+      id: order.ms, enr: id, stu: original.stu, op: 'enrol', status: 'Awaiting Payment', contract: LMS_CONTRACT, test: true,
       payload, cid: payload.items[0]?.track, credits: payload.items.flatMap((item) => item.credits),
       course: original.pkg, attempts: 0, last: at,
       hist: [{ at, s: 'Awaiting Payment', msg: 'Waiting for verified Easebuzz sandbox payment' }],

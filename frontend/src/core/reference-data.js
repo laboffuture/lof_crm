@@ -8,10 +8,22 @@ const ROLES = [
   'Management',
   'System Administrator',
 ];
-const CATS = ['Hot', 'Warm', 'Cold', 'Not Interested', 'No Response'];
+// Every new lead starts as "New"; after the first communication staff set Hot / Warm / Cold, so "New" shows
+// exactly which leads have not been spoken to yet. "Lost Lead" replaces "Not Interested" (old records keep it).
+const CATS = ['New', 'Hot', 'Warm', 'Cold', 'Lost Lead', 'No Response'];
+const TEMP_CATS = ['Hot', 'Warm', 'Cold'];
+const LOST_CAT = 'Lost Lead';
 const LSTAGES = ['New Lead', 'Contacted', 'Qualified', 'Opportunity'];
 const catKind = (c) =>
-  ({ Hot: 'crit', Warm: 'warn', Cold: 'info', 'Not Interested': '', 'No Response': 'warn' })[c] || '';
+  ({
+    New: 'ok',
+    Hot: 'crit',
+    Warm: 'warn',
+    Cold: 'info',
+    'Lost Lead': '',
+    'Not Interested': '',
+    'No Response': 'warn',
+  })[c] || '';
 const PROG = [
   ['ROB', 'Robotics', 'STEM', 2400, 'Level 1 Robotics Foundations', 'Level 2 Autonomous Robots'],
   ['AI', 'Artificial Intelligence', 'STEM', 2600, 'AI Explorers', 'Machine Learning Studio'],
@@ -22,8 +34,11 @@ const PROG = [
   ['IOT', 'IoT', 'STEM', 2300, 'Connected Things', 'Smart Home Lab'],
   ['3DP', '3D Designing & Printing', 'Design', 2000, '3D Design Basics', 'Print & Prototype'],
 ];
-const PNAME = (id) => (S.programs.find((p) => p.id === id) || { name: id }).name;
-const SRC_LIST = ['Website', 'Facebook', 'Instagram', 'WhatsApp', 'Manual'];
+const PNAME = (id) => (id ? (S.programs.find((p) => p.id === id) || { name: id }).name : '—');
+const SRC_LIST = ['Website', 'Facebook', 'Instagram', 'WhatsApp', 'Walk-in', 'Telephony', 'Referral'];
+// Leads created in person need no first-call SLA ('Manual' is the old name of 'Walk-in').
+const SLA_EXEMPT_SRC = ['Walk-in', 'Manual'];
+const REF_BY = ['Staff', 'Parent'];
 const CAMPS = [
   'Website Organic',
   'Meta Lead Form – AI Coding',

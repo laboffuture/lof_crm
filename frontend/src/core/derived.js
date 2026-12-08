@@ -15,7 +15,7 @@ function load(cid) {
   return o;
 }
 function sla(l) {
-  if (l.src === 'Manual') return { s: 'Not required', k: '' };
+  if (SLA_EXEMPT_SRC.includes(l.src)) return { s: 'Not required', k: '' };
   if (l.status !== 'Open' && !l.fc && l.status !== 'Converted') return { s: '—', k: '' };
   if (l.fc) {
     const m = Math.round((new Date(l.fc) - new Date(l.enq)) / 6e4);
@@ -36,7 +36,7 @@ function eligibility(st, branch, prog, cat) {
         w = lw(cat);
       let why = '';
       if (R.branchElig && s.branch !== branch) why = 'Different branch';
-      else if (R.programRouting && !s.programs.includes(prog)) why = 'Programme not handled';
+      else if (R.programRouting && prog && !s.programs.includes(prog)) why = 'Programme not handled';
       else if (s.avail !== 'Available' && R.absence.indexOf('Skip') === 0) why = 'On leave / unavailable';
       else if (L.w + w > s.max) why = 'Workload limit (' + L.w + ' + ' + w + ' > ' + s.max + ')';
       return { s, L, why };

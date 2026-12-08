@@ -5,7 +5,7 @@ import type { User } from '../types';
 import { normPhone } from '../lib/indexing';
 import { addAudit, createLead, findDup, notify } from './core';
 
-export const IMPORT_MAX = 500;
+export const IMPORT_MAX = 2000;
 
 export interface ImportOptions {
   defaults?: { branch?: string; prog?: string; src?: string; cat?: string };
@@ -41,6 +41,43 @@ export function parseDay(v: unknown): string | null {
   if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
   return dt.toISOString().slice(0, 10);
 }
+/**
+ * "Received on" – when the enquiry came in: 20/11/2026 19:09:12 (also 20-11-2026 19:09, 2026-11-20 19:09:12).
+ * The time is the branch's local time: India for INR branches, UAE for the others. Returns an ISO instant or null.
+ */
+export function parseReceived(v: unknown, cur?: string): string | null {
+  const s = txt(v, 40);
+  let m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})[ T]+(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  let y: number, mo: number, d: number;
+  if (m) { d = +m[1]; mo = +m[2]; y = +m[3]; }
+  else if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T]+(\d{1,2}):(\d{2})(?::(\d{2}))?$/))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+  else return null;
+  const h = +m[4], mi = +m[5], se = +(m[6] || 0);
+  if (h > 23 || mi > 59 || se > 59) return null;
+  const wall = new Date(Date.UTC(y, mo - 1, d, h, mi, se));
+  if (wall.getUTCFullYear() !== y || wall.getUTCMonth() !== mo - 1 || wall.getUTCDate() !== d) return null;
+  const offsetMin = cur === 'INR' ? 330 : 240;
+  return new Date(wall.getTime() - offsetMin * 6e4).toISOString();
+}
+/**
+ * Mobile from the sheet, tidied up: 7.769986046E9 (a number turned into scientific notation by Excel or an
+ * export) back to 7769986046, and Indian mobiles without a country code (9876543210, 09876543210, 919876543210)
+ * to +91 9876543210. Anything else is returned as it was and checked as usual.
+ */
+export function importPhone(v: unknown): string {
+  let s = txt(v, 40).replace(/^'+/, '');
+  const sci = s.match(/^(\d)(?:\.(\d+))?[eE]\+?(\d{1,2})$/);
+  if (sci) {
+    const digits = sci[1] + (sci[2] || ''), missing = +sci[3] - (digits.length - 1);
+    // only when the number is complete: a few trailing zeros may be dropped, a cut-off value (7.77E+09) is refused
+    if (missing < 0 || missing > 2 || digits.length < 8) return s;
+    s = digits + '0'.repeat(missing);
+  }
+  const d = s.replace(/[\s().-]/g, '');
+  if (!/^\+?\d+$/.test(d) || d.startsWith('+')) return s;
+  const m = d.match(/^(?:0091|91|0)?([6-9]\d{9})$/);
+  return m ? '+91 ' + m[1] : s;
+}
 const ageOn = (dob: string) => {
   const t = new Date(), b = new Date(dob + 'T00:00:00Z');
   let a = t.getUTCFullYear() - b.getUTCFullYear();
@@ -64,7 +101,7 @@ export async function importLeads(repo: Repo, user: User, rows: any[], o: Import
     const r = rows[i] && typeof rows[i] === 'object' ? rows[i] : {};
     const row = Number.isInteger(r.row) ? r.row : i + 2;
     const errs: string[] = [];
-    const student = txt(r.student, 120), parent = txt(r.parent, 120), phone = txt(r.phone, 20), email = txt(r.email, 160).toLowerCase();
+    const student = txt(r.student, 120), parent = txt(r.parent, 120), phone = importPhone(r.phone), email = txt(r.email, 160).toLowerCase();
     if (!student) errs.push('Student name is missing');
     if (!parent) errs.push('Parent name is missing');
     if (!phone) errs.push('Mobile is missing');
@@ -73,15 +110,24 @@ export async function importLeads(repo: Repo, user: User, rows: any[], o: Import
 
     const br = pick(branches.filter((b) => !b.archived), r.branch || D.branch, ['id', 'name', 'code']);
     if (!br) errs.push(r.branch ? `Branch "${txt(r.branch)}" not found` : 'Branch is missing');
-    else if (!user.scope.includes(br.id)) errs.push(`You have no access to ${br.name}`);
-    const pg = pick(programs.filter((p) => p.active !== false), r.prog || D.prog, ['id', 'name']);
-    if (!pg) errs.push(r.prog ? `Programme "${txt(r.prog)}" not found` : 'Programme is missing');
-    else if (br && !(br.programs || []).includes(pg.id)) errs.push(`${pg.name} is not offered at ${br.name}`);
+    // Received on (date and time the enquiry came in) is mandatory
+    let enq = '';
+    if (!txt(r.enq)) errs.push('Received on is missing (date and time, e.g. 20/11/2026 19:09:12)');
+    else {
+      const at = parseReceived(r.enq, br?.cur);
+      if (!at) errs.push(`Received on "${txt(r.enq)}" is not a date and time (use 20/11/2026 19:09:12)`);
+      else if (Date.parse(at) > Date.now() + 5 * 6e4) errs.push(`Received on "${txt(r.enq)}" is in the future`);
+      else enq = at;
+    }
+    if (br && !user.scope.includes(br.id)) errs.push(`You have no access to ${br.name}`);
+    // Programme is optional: a lead without one is routed by branch; the counsellor picks it before converting
+    const progIn = r.prog || D.prog;
+    const pg = progIn ? pick(programs.filter((p) => p.active !== false), progIn, ['id', 'name']) : null;
+    if (progIn && !pg) errs.push(`Programme "${txt(progIn)}" not found`);
+    else if (pg && br && !(br.programs || []).includes(pg.id)) errs.push(`${pg.name} is not offered at ${br.name}`);
 
-    const catIn = txt(r.cat || D.cat || 'Warm');
-    const cat = ['Hot', 'Warm', 'Cold'].find((c) => c.toLowerCase() === catIn.toLowerCase());
-    if (!cat) errs.push(`Category "${catIn}" must be Hot, Warm or Cold`);
-    const srcIn = txt(r.src || D.src || 'Manual', 60);
+    // every imported lead starts as New (a Category column in the sheet is ignored)
+    const srcIn = txt(r.src || D.src || 'Walk-in', 60);
     const src = sources.find((s) => s.toLowerCase() === srcIn.toLowerCase());
     if (!src) errs.push(`Source "${srcIn}" is not an enabled lead source (${sources.join(', ')})`);
 
@@ -116,11 +162,11 @@ export async function importLeads(repo: Repo, user: User, rows: any[], o: Import
     if (email && seenEmail.has(email)) errs.push(`Same e-mail as row ${seenEmail.get(email)}`);
     else if (email) seenEmail.set(email, row);
 
-    const base = { row, student, parent, phone, branch: br?.name || txt(r.branch || D.branch), prog: pg?.name || txt(r.prog || D.prog) };
+    const base = { row, student, parent, phone, branch: br?.name || txt(r.branch || D.branch), prog: pg?.name || txt(progIn) || '—' };
     if (errs.length) { results.push({ ...base, status: 'error', message: errs.join('; ') }); continue; }
     const dups = await findDup(repo, phone, email);
     const input = {
-      student, parent, phone, email, branch: br.id, prog: pg.id, src, cat, dob, age, cslr,
+      student, parent, phone, email, branch: br.id, prog: pg?.id || '', src, dob, age, cslr, enq,
       school: txt(r.school, 160), grade: txt(r.grade, 40), curr: txt(r.curr, 60), camp: txt(r.camp, 120) || 'Bulk import',
       notes: txt(r.notes, 2000), wa: !!wa, em: !!em,
     };
@@ -146,7 +192,7 @@ export async function importLeads(repo: Repo, user: User, rows: any[], o: Import
     if (!(res.status === 'ready' || (res.status === 'duplicate' && o.allowDuplicates))) continue;
     const input = inputs.get(res.row);
     try {
-      const made = await createLead(repo, input, `${user.name} (bulk import)`, { quiet: true, noAutoMessages: !o.sendMessages });
+      const made = await createLead(repo, input, `${user.name} (bulk import)`, { quiet: true, noAutoMessages: !o.sendMessages, allowNoProg: true });
       queuedComms.push(...made.queuedComms);
       Object.assign(res, { status: 'created', id: made.lead.id, message: `Created ${made.lead.id}${made.lead.cslr ? '' : ' – unassigned'}` });
       perBranch.set(input.branch, (perBranch.get(input.branch) || 0) + 1);

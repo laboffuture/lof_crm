@@ -5,6 +5,7 @@ import { oppLinksAllowed } from '../domain/workflows';
 import { can, inList } from '../lib/auth';
 import type { Env, User } from '../types';
 import { ACTIVE_INTEGRATIONS, modeFor, missingSecrets } from '../integrations/base';
+import { gupshupTemplateIds } from '../integrations/gupshup';
 import { cfgDefaults } from '../domain/terms';
 import { DEFAULT_EMAIL_TEMPLATES, EMAIL_PLACEHOLDERS, EMAIL_TPL_CATEGORIES } from '../domain/email-templates';
 import { MAIL_IN_DEFAULTS, MAIL_OUT_DEFAULTS } from '../domain/mail';
@@ -60,6 +61,10 @@ export async function bootstrap(env: Env, repo: Repo, user: User, perms: any) {
 
   const seq = await repo.peekAll();
   const integrations = Object.fromEntries(ACTIVE_INTEGRATIONS.map((k) => [k, modeFor(env, cfg, k)]));
+  let gupshupTemplates: Record<string, string> = {};
+  try { gupshupTemplates = gupshupTemplateIds(env.GUPSHUP_TEMPLATE_IDS); } catch {
+    // A malformed mapping is reported by the Gupshup integration check.
+  }
 
   // Staff contact details only for configuration roles (everyone else needs names and roles)
   const staffOut = can(perms, user, 'configuration', 'V') ? staff : staff.map((x: any) => (x.id === user.id ? x : { ...x, email: '', mobile: '' }));
@@ -88,7 +93,7 @@ export async function bootstrap(env: Env, repo: Repo, user: User, perms: any) {
     me: user,
     server: { env: env.APP_ENV, now: new Date().toISOString(), impersonation: env.ALLOW_IMPERSONATION === 'true', branchIdEdit: branchIdEditable(env) && user.role === 'System Administrator', integrations, lmsSecrets: missingSecrets(env, 'lms').length === 0,
       payments: { provider: 'easebuzz', inrProvider: 'easebuzz', supportedCurrencies: ['INR'], easebuzzSandbox: env.EASEBUZZ_ENV !== 'prod', oppLinks: oppLinksAllowed(env) },
-      emailTemplates: { categories: EMAIL_TPL_CATEGORIES, placeholders: EMAIL_PLACEHOLDERS } },
+      emailTemplates: { categories: EMAIL_TPL_CATEGORIES, placeholders: EMAIL_PLACEHOLDERS }, gupshupTemplates },
     data: { branches, programs, fees, discounts, staff: staffOut, cfg: cfgOut, perms: permsDoc, scope, fx, hist, leads, opps, tasks, calls, comms, students, enr, pay, checkoutPayments, checkoutLms, ms, refunds, approvals, notifs, audit },
     seq,
   };

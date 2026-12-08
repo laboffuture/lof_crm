@@ -64,7 +64,7 @@ export async function notify(repo: Repo, n: Parameters<typeof newNotification>[1
   return repo.create('notification', await newNotification(repo, n));
 }
 /** Lead sources with no first-call SLA: a Manual lead is created by staff while the family is at the lab. Other follow-ups are unchanged. */
-export const SLA_EXEMPT_SOURCES = ['Manual'];
+export const SLA_EXEMPT_SOURCES = ['Walk-in', 'Manual']; // 'Manual' is the old name of 'Walk-in'
 export const needsFirstCall = (l: any) => !SLA_EXEMPT_SOURCES.includes(l?.src);
 
 export const addEv = (l: any, type: string, text: string, by = 'System') => {
@@ -77,7 +77,7 @@ export const addEv = (l: any, type: string, text: string, by = 'System') => {
 export async function counsellorLoad(repo: Repo, cfg: any, cid: string) {
   // Test records (Testing Console) never count toward a real counsellor's workload
   const ls = await repo.many<any>('lead', 'owner=? AND status=? AND is_test=0', [cid, 'Open']);
-  const o: any = { open: ls.length, Hot: 0, Warm: 0, Cold: 0, other: 0, w: 0 };
+  const o: any = { open: ls.length, New: 0, Hot: 0, Warm: 0, Cold: 0, other: 0, w: 0 };
   for (const l of ls) {
     if (o[l.cat] != null) o[l.cat]++; else o.other++;
     o.w += weight(cfg, l.cat);
@@ -98,7 +98,7 @@ export async function eligibility(repo: Repo, cfg: any, branch: string, prog: st
     const w = weight(cfg, cat);
     let why = '';
     if (R.branchElig && s.branch !== branch) why = 'Different branch';
-    else if (R.programRouting && !s.programs.includes(prog)) why = 'Programme not handled';
+    else if (R.programRouting && prog && !s.programs.includes(prog)) why = 'Programme not handled';
     else if (s.avail !== 'Available' && String(R.absence).startsWith('Skip')) why = 'On leave / unavailable';
     else if (L.w + w > s.max) why = `Workload limit (${L.w} + ${w} > ${s.max})`;
     rows.push({ s, L, why });
@@ -173,13 +173,15 @@ export async function createLead(repo: Repo, input: NewLeadInput, by = 'System',
   quiet?: boolean;
   noAutoMessages?: boolean;
   allowUnrouted?: boolean;
+  /** bulk import: the lead may come without a programme (routed by branch only) */
+  allowNoProg?: boolean;
   webhookEvent?: { provider: string; id: string };
 } = {}) {
   const cfg = await repo.setting<any>('cfg');
   const pendingRouting = !!opts.allowUnrouted && (!input.branch || !input.prog);
   const branch = input.branch ? await repo.get<any>('branch', input.branch) : null;
   if (!branch && (!pendingRouting || input.branch)) throw new HttpError(422, `Unknown branch ${input.branch}`);
-  if (branch && (!pendingRouting || input.prog) && !branch.programs.includes(input.prog))
+  if (branch && (!pendingRouting || input.prog) && !(opts.allowNoProg && !input.prog) && !branch.programs.includes(input.prog))
     throw new HttpError(422, `Programme ${input.prog} is not offered at ${branch.name}`);
   const src = (cfg.sources || []).find((s: any) => s.n === input.src);
   if (src && !src.en) throw new HttpError(422, `Lead creation from ${input.src} is disabled in configuration`);
@@ -194,13 +196,14 @@ export async function createLead(repo: Repo, input: NewLeadInput, by = 'System',
   const now = nowIso();
   const l: any = {
     id, student: input.student, age: input.age || 0, dob: input.dob || '', parent: input.parent, phone: input.phone, email: input.email || '',
-    branch: input.branch, prog: input.prog, src: input.src, camp: input.camp || '—', cat: input.cat || 'Warm', stage: 'New Lead', cslr: null,
+    branch: input.branch, prog: input.prog, src: input.src, camp: input.camp || '—', cat: 'New', stage: 'New Lead', cslr: null,
     enq: input.enq || now, fc: null, status: 'Open', noResp: 0, nextFU: null, last: now, school: input.school || '', grade: input.grade || '',
     curr: input.curr || '', wa: !!input.wa, em: !!input.em, notes: input.notes || '', origCat: null, closeReason: '', lostReason: '',
     events: [], assign: [], avail: null, custom: {}, external: input.external || undefined, test: repo.isTest || undefined,
   };
   l.events.push({ at: l.enq, type: 'sys', text: `Lead created from ${l.src}${l.camp && l.camp !== '—' ? ' · ' + l.camp : ''}`, by });
 
+  if (!l.prog && !pendingRouting) l.events.push({ at: now, type: 'warn', text: 'No programme yet – choose one (Edit lead) before converting', by: 'System' });
   const dups = await findDup(repo, l.phone, l.email);
   if (dups.length) l.events.push({ at: now, type: 'warn', text: `Possible duplicate of ${dups.map((d) => d.id).join(', ')} (matched on phone or e-mail)`, by: 'System' });
 
