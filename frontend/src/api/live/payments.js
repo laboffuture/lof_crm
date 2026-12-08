@@ -1,52 +1,17 @@
 /* Hosted payment links and printable receipts. */
-// Payments: hosted payment links + printable receipts
-var creatingPaymentLink = false;
-PAGES.payCollect = function (rt) {
-  var h = _payCollect(rt);
-  h = h.replace(/<div class="banner">[\s\S]*?<\/div>/, ''); // no info banner on Collect payment
-  if (S.payPick) {
-    const sandboxOnly = usesUatSandboxCheckout(enrById(S.payPick));
-    h = h.replace(
-      '<button class="btn primary" type="submit">Record payment (simulated)</button>',
-      (sandboxOnly ? '' : '<button class="btn primary" type="submit">Record payment</button>') +
-        '<button class="btn' +
-        (sandboxOnly ? ' primary' : '') +
-        '" type="button" data-act="payLink" data-id="' +
-        esc(S.payPick) +
-        '"' +
-        (creatingPaymentLink ? ' disabled aria-busy="true"' : '') +
-        '>' +
-        ic('link') +
-        ' ' +
-        (creatingPaymentLink ? 'Creating link…' : sandboxOnly ? 'Create sandbox payment link' : 'Send payment link') +
-        '</button>',
-    );
-  }
-  return h.replace('Recorded (simulated)', 'Recorded');
-};
 ACT.payLink = function (d) {
   if (creatingPaymentLink) return;
   const form = document.getElementById('payf');
   const button = form?.querySelector('[data-act="payLink"]');
-  if (!button || !payAmountIsValid(form, +form.elements.amt.value, paymentEnrolment(enrById(d.id)))) return;
-  // check the amount here (the server answers 422 otherwise): empty = the full outstanding balance
-  var raw = amt ? String(amt.value).trim() : '';
-  var amount = raw === '' ? undefined : Number(raw);
-  var enr = enrById(d.id);
-  var pe = enr && paymentEnrolment(enr);
-  var outstanding = pe ? r2(pe.total - pe.paid) : null;
-  if (
-    amount !== undefined &&
-    (!Number.isFinite(amount) || amount < 1 || (outstanding !== null && amount > outstanding + 0.005))
-  ) {
-    toast(
-      'Enter an amount of at least ' +
-        money(1, pe ? pe.cur : 'INR') +
-        (outstanding !== null ? ' and no more than the outstanding ' + money(outstanding, pe.cur) : '') +
-        ' for the payment link.',
-      'err',
-    );
-    if (amt) amt.focus();
+  const enrolment = enrById(d.id);
+  if (!button || !enrolment) return;
+  const amountField = form.elements.amt;
+  const amount = Number(amountField.value);
+  const payment = paymentEnrolment(enrolment);
+  if (!payAmountIsValid(form, amount, payment)) return;
+  if (amount < 1) {
+    setErr(form, 'amt', 'Enter at least ' + money(1, payment.cur) + ' for the payment link');
+    amountField.focus();
     return;
   }
   var user = S.user;
@@ -70,6 +35,7 @@ ACT.payLink = function (d) {
       button.disabled = false;
       button.removeAttribute('aria-busy');
       button.innerHTML = label;
+      if (!button.isConnected && S?.user === user && S.route.page === 'payCollect') render();
     });
 };
 

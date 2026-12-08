@@ -1,5 +1,6 @@
 /* Collect payment, payment records, receipts, CSV export. */
-/* ====== payments ====== */
+let creatingPaymentLink = false;
+
 function payOpen(e) {
   return instStatus(e).filter((r) => r.bal > 0.005);
 }
@@ -97,7 +98,7 @@ PAGES.payCollect = () => {
     const receipt = pick.test ? 'Assigned when recorded (test receipt)' : 'RC-' + pick.branch + '-26-' + String(nr).padStart(4, '0') + ' (auto)';
     const paymentFields = `${F('Payment method', 'method', { opts: S.cfg.pm, v: 'Card' })}${F('Payment reference', 'ref', { help: 'Card/UPI/bank reference. Required for non-cash.' })}${F('Transaction date', 'date', { t: 'date', v: TODAY, max: TODAY })}${F('Receipt number', 'rc', { v: receipt, dis: 1 })}`;
     const onlineButton = connected
-      ? `<button class="btn primary" type="button" style="margin-top:12px" data-act="payLink" data-id="${esc(pick.id)}"${online ? '' : ' hidden'}>${ic('link')} ${S.paymentSandbox ? 'Create sandbox payment link' : 'Create payment link'}</button>`
+      ? `<button class="btn primary" type="button" style="margin-top:12px" data-act="payLink" data-id="${esc(pick.id)}"${online ? '' : ' hidden'}${creatingPaymentLink ? ' disabled aria-busy="true"' : ''}>${ic('link')} ${creatingPaymentLink ? 'Creating link…' : S.paymentSandbox ? 'Create sandbox payment link' : 'Create payment link'}</button>`
       : '';
     right = `${dl([
       ['Student', `<a ${sgo(s.id)}>${esc(s.first + ' ' + s.last)}</a> <span class="mono muted">${s.id}</span>`],
