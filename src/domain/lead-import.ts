@@ -9,6 +9,7 @@ export const IMPORT_MAX = 2000;
 /** Categories a sheet may set (lower case, single spaces) */
 const IMPORT_CATS: Record<string, string> = {
   new: 'New', hot: 'Hot', warm: 'Warm', cold: 'Cold', 'lost lead': 'Lost Lead', lost: 'Lost Lead', 'not interested': 'Lost Lead',
+  'no response': 'No Response', noresponse: 'No Response', 'not responding': 'No Response',
 };
 
 export interface ImportOptions {
@@ -133,7 +134,7 @@ export async function importLeads(repo: Repo, user: User, rows: any[], o: Import
     // Category comes from the sheet (empty = New); Not Interested is the old name of Lost Lead
     const catIn = txt(r.cat, 40);
     const cat = catIn ? IMPORT_CATS[catIn.toLowerCase().replace(/[\s_-]+/g, ' ')] : 'New';
-    if (!cat) errs.push(`Category "${catIn}" is not valid (use New, Hot, Warm, Cold or Lost Lead)`);
+    if (!cat) errs.push(`Category "${catIn}" is not valid (use New, Hot, Warm, Cold, No Response or Lost Lead)`);
     const srcIn = txt(r.src || D.src || 'Walk-in', 60);
     const src = sources.find((s) => s.toLowerCase() === srcIn.toLowerCase());
     if (!src) errs.push(`Source "${srcIn}" is not an enabled lead source (${sources.join(', ')})`);

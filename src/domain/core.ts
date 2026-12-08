@@ -175,7 +175,7 @@ export async function createLead(repo: Repo, input: NewLeadInput, by = 'System',
   allowUnrouted?: boolean;
   /** bulk import: the lead may come without a programme (routed by branch only) */
   allowNoProg?: boolean;
-  /** bulk import: keep the category from the sheet (New, Hot, Warm, Cold or Lost Lead) instead of New */
+  /** bulk import: keep the category from the sheet (New, Hot, Warm, Cold, No Response or Lost Lead) instead of New */
   keepCat?: boolean;
   webhookEvent?: { provider: string; id: string };
 } = {}) {
@@ -207,6 +207,8 @@ export async function createLead(repo: Repo, input: NewLeadInput, by = 'System',
   if (opts.keepCat && input.cat && input.cat !== 'New') {
     l.cat = input.cat;
     if (l.cat === 'Lost Lead') Object.assign(l, { status: 'Lost', lostReason: 'Imported as lost lead' });
+    // one unanswered attempt so far; the category is still decided after the first real conversation
+    if (l.cat === 'No Response') Object.assign(l, { noResp: 1, origCat: 'New' });
     l.events.push({ at: now, type: 'sys', text: `Category ${l.cat} taken from the imported sheet`, by });
   }
 
