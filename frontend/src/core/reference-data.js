@@ -34,7 +34,7 @@ const PROG = [
   ['IOT', 'IoT', 'STEM', 2300, 'Connected Things', 'Smart Home Lab'],
   ['3DP', '3D Designing & Printing', 'Design', 2000, '3D Design Basics', 'Print & Prototype'],
 ];
-const PNAME = (id) => (S.programs.find((p) => p.id === id) || { name: id }).name;
+const PNAME = (id) => (id ? (S.programs.find((p) => p.id === id) || { name: id }).name : '—');
 const SRC_LIST = ['Website', 'Facebook', 'Instagram', 'WhatsApp', 'Walk-in', 'Telephony', 'Referral'];
 // Leads created in person need no first-call SLA ('Manual' is the old name of 'Walk-in').
 const SLA_EXEMPT_SRC = ['Walk-in', 'Manual'];

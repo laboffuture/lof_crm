@@ -423,7 +423,8 @@ window.lofLeadTemplate = function () {
     [
       'Received on (first column): the date and time the enquiry came in, as 20/11/2026 19:09:12 – UAE time for UAE branches, India time for India branches.',
     ],
-    ['Branch, Programme, Source and Category can be left empty – the values chosen in the import window are used.'],
+    ['Branch and Source can be left empty – the values chosen in the import window are used.'],
+    ['Programme is optional – a lead without one is assigned by branch, and the counsellor chooses the programme later.'],
     ['Date of birth as 31/05/2014. Consent columns: Yes or No (empty = Yes).'],
     [
       'Counsellor is optional – leads without one are assigned by the routing rules. Write the name only, e.g. Priya Nair.',
@@ -668,7 +669,7 @@ MODALS.leadImport = function (m) {
       ' Download Excel template</button></p>' +
       '<div class="sec">When a row leaves these empty, use</div><div class="fgrid">' +
       sel('branch', 'Branch', o.branch, optBranches(), 'Must be in the sheet') +
-      sel('prog', 'Programme', o.prog, progs, 'Must be in the sheet') +
+      sel('prog', 'Programme', o.prog, progs, 'None (optional)') +
       sel('src', 'Source', o.src, srcs) +
       '</div>' +
       '<div class="f" style="margin-top:10px"><label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" data-change="impOpt" data-k="send"' +

@@ -135,6 +135,18 @@ describe('bulk lead import', () => {
     expect((await leadsNamed('Sci Kid'))[0].phone).toBe('+91 7769986046');
   });
 
+  it('imports leads without a programme and still assigns them by branch', async () => {
+    const r = await imp({
+      dryRun: false,
+      rows: [{ row: 2, enq: '20/11/2026 19:09:12', student: 'NoProg Kid', parent: 'NoProg Parent', phone: '+971 55 1130001', branch: 'KRM' }],
+    });
+    expect(r.body.results[0], JSON.stringify(r.body.results[0])).toMatchObject({ status: 'created', prog: '—' });
+    const l = (await leadsNamed('NoProg Kid'))[0];
+    expect(l.prog).toBe('');
+    expect(l.cslr).toBeTruthy();
+    expect(l.events.some((e: any) => /No programme yet/.test(e.text))).toBe(true);
+  });
+
   it('reads the usual date formats', () => {
     expect(parseDay('2014-05-31')).toBe('2014-05-31');
     expect(parseDay('31/05/2014')).toBe('2014-05-31');

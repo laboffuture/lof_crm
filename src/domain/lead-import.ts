@@ -120,9 +120,11 @@ export async function importLeads(repo: Repo, user: User, rows: any[], o: Import
       else enq = at;
     }
     if (br && !user.scope.includes(br.id)) errs.push(`You have no access to ${br.name}`);
-    const pg = pick(programs.filter((p) => p.active !== false), r.prog || D.prog, ['id', 'name']);
-    if (!pg) errs.push(r.prog ? `Programme "${txt(r.prog)}" not found` : 'Programme is missing');
-    else if (br && !(br.programs || []).includes(pg.id)) errs.push(`${pg.name} is not offered at ${br.name}`);
+    // Programme is optional: a lead without one is routed by branch; the counsellor picks it before converting
+    const progIn = r.prog || D.prog;
+    const pg = progIn ? pick(programs.filter((p) => p.active !== false), progIn, ['id', 'name']) : null;
+    if (progIn && !pg) errs.push(`Programme "${txt(progIn)}" not found`);
+    else if (pg && br && !(br.programs || []).includes(pg.id)) errs.push(`${pg.name} is not offered at ${br.name}`);
 
     // every imported lead starts as New (a Category column in the sheet is ignored)
     const srcIn = txt(r.src || D.src || 'Walk-in', 60);
@@ -160,11 +162,11 @@ export async function importLeads(repo: Repo, user: User, rows: any[], o: Import
     if (email && seenEmail.has(email)) errs.push(`Same e-mail as row ${seenEmail.get(email)}`);
     else if (email) seenEmail.set(email, row);
 
-    const base = { row, student, parent, phone, branch: br?.name || txt(r.branch || D.branch), prog: pg?.name || txt(r.prog || D.prog) };
+    const base = { row, student, parent, phone, branch: br?.name || txt(r.branch || D.branch), prog: pg?.name || txt(progIn) || '—' };
     if (errs.length) { results.push({ ...base, status: 'error', message: errs.join('; ') }); continue; }
     const dups = await findDup(repo, phone, email);
     const input = {
-      student, parent, phone, email, branch: br.id, prog: pg.id, src, dob, age, cslr, enq,
+      student, parent, phone, email, branch: br.id, prog: pg?.id || '', src, dob, age, cslr, enq,
       school: txt(r.school, 160), grade: txt(r.grade, 40), curr: txt(r.curr, 60), camp: txt(r.camp, 120) || 'Bulk import',
       notes: txt(r.notes, 2000), wa: !!wa, em: !!em,
     };
@@ -190,7 +192,7 @@ export async function importLeads(repo: Repo, user: User, rows: any[], o: Import
     if (!(res.status === 'ready' || (res.status === 'duplicate' && o.allowDuplicates))) continue;
     const input = inputs.get(res.row);
     try {
-      const made = await createLead(repo, input, `${user.name} (bulk import)`, { quiet: true, noAutoMessages: !o.sendMessages });
+      const made = await createLead(repo, input, `${user.name} (bulk import)`, { quiet: true, noAutoMessages: !o.sendMessages, allowNoProg: true });
       queuedComms.push(...made.queuedComms);
       Object.assign(res, { status: 'created', id: made.lead.id, message: `Created ${made.lead.id}${made.lead.cslr ? '' : ' – unassigned'}` });
       perBranch.set(input.branch, (perBranch.get(input.branch) || 0) + 1);
