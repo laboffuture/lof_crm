@@ -75,6 +75,7 @@ function createLead(d, by) {
     curr: d.curr || '',
     wa: !!d.wa,
     em: !!d.em,
+    ph: d.ph !== false,
     notes: d.notes || '',
     origCat: null,
     closeReason: '',

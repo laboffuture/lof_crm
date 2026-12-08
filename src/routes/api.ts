@@ -25,8 +25,7 @@ import {
   dayKey,
   feeFor,
   notify,
-  recalcEnrollment,
-} from '../domain/core';
+  recalcEnrollment, callBlocked } from '../domain/core';
 import { instStatus, refundCalc, daysBetween, lmsEnrolPayload, lmsMissing } from '../domain/terms';
 import {
   createPaymentLink,
@@ -296,6 +295,7 @@ api.post('/leads', async (c) => {
     cslr,
     wa: body.wa !== false,
     em: body.em !== false,
+    ph: body.ph !== false,
   };
   const dups = await findDup(repo, input.phone, input.email);
   if (dups.length && !body.allowDuplicate) {
@@ -343,6 +343,7 @@ api.post('/leads/:id/click-to-call', async (c) => {
   const me = await repo.get<any>('staff', c.get('user').id);
   if (!me?.mobile) throw new HttpError(400, 'Add your mobile number to your staff profile first');
   const cfg = await repo.setting<any>('cfg');
+  if (callBlocked(cfg, l)) throw new HttpError(409, 'No phone-call consent recorded for this parent – calling is blocked.');
   const mode = modeFor(c.env, cfg, 'exotel');
   const cb = `${c.env.APP_BASE_URL.replace(/\/+$/, '')}/webhooks/exotel/status?token=${encodeURIComponent(c.env.EXOTEL_WEBHOOK_TOKEN || '')}&lead=${l.id}&staff=${me.id}`;
   try {

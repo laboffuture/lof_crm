@@ -25,14 +25,14 @@ CFG.comms = () => {
       'Consent rules',
       cfgForm(
         'consent',
-        `${swRow('Require WhatsApp consent before automated WhatsApp', 'wa', cr.wa)}${swRow('Require email consent before automated email', 'em', cr.em)}`,
+        `${swRow('Require WhatsApp consent before automated WhatsApp', 'wa', cr.wa)}${swRow('Require email consent before automated email', 'em', cr.em)}${swRow('Require phone call consent before calling (Dial via Exotel)', 'ph', cr.ph !== false)}`,
       ),
     )
   );
 };
 SUB.cfg_consent = (d) => {
-  S.cfg.consentReq = { wa: !!d.wa, em: !!d.em };
-  cfgSave('Consent rules', 'WhatsApp ' + !!d.wa + ', email ' + !!d.em);
+  S.cfg.consentReq = { wa: !!d.wa, em: !!d.em, ph: !!d.ph };
+  cfgSave('Consent rules', 'WhatsApp ' + !!d.wa + ', email ' + !!d.em + ', phone call ' + !!d.ph);
 };
 ACT.mTpl = (d) => openModal('tpl', { id: d.id });
 MODALS.tpl = (m) => {

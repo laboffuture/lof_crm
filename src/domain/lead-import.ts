@@ -159,9 +159,10 @@ export async function importLeads(repo: Repo, user: User, rows: any[], o: Import
       else if (br && st.branch !== br.id) errs.push(`${st.name} does not work at ${br.name}`);
       else cslr = st.id;
     }
-    const wa = yesNo(r.wa, true), em = yesNo(r.em, true);
+    const wa = yesNo(r.wa, true), em = yesNo(r.em, true), ph = yesNo(r.ph, true);
     if (wa === null) errs.push('WhatsApp consent must be Yes or No');
     if (em === null) errs.push('E-mail consent must be Yes or No');
+    if (ph === null) errs.push('Phone call consent must be Yes or No');
 
     // the same family twice in the sheet
     const pk = normPhone(phone);
@@ -176,7 +177,7 @@ export async function importLeads(repo: Repo, user: User, rows: any[], o: Import
     const input = {
       student, parent, phone, email, branch: br.id, prog: pg?.id || '', src, dob, age, cslr, enq, cat,
       school: txt(r.school, 160), grade: txt(r.grade, 40), curr: txt(r.curr, 60), camp: txt(r.camp, 120) || 'Bulk import',
-      notes: txt(r.notes, 2000), wa: !!wa, em: !!em,
+      notes: txt(r.notes, 2000), wa: !!wa, em: !!em, ph: !!ph,
     };
     inputs.set(row, input);
     if (dups.length) {

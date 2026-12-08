@@ -72,7 +72,7 @@ function leadTab(l, tab) {
         ['Last activity', rel(l.last)],
         ['Programme interest', (l.interests || [l.prog]).map(PNAME).join(', ')],
         ['Open task', openTask(l) ? esc(openTask(l).type) + ' · ' + fDT(openTask(l).due) : '—'],
-        ['Consents', 'WhatsApp ' + (l.wa ? '✓' : '✗') + ' · Email ' + (l.em ? '✓' : '✗')],
+        ['Consents', 'WhatsApp ' + (l.wa ? '✓' : '✗') + ' · Email ' + (l.em ? '✓' : '✗') + ' · Phone call ' + (l.ph === false ? '✗' : l.ph ? '✓' : '–')],
         ['Notes', esc(l.notes)],
       ]),
     )}${l.status === 'Open' ? card('Follow-up rule for ' + l.cat, S.cfg.cad[l.cat] ? `<p class="sm" style="margin:0">Initial follow-up within <b>${S.cfg.cad[l.cat].h} h</b>, then every <b>${S.cfg.cad[l.cat].every} days</b>${S.cfg.cad[l.cat].forD ? ' for ' + S.cfg.cad[l.cat].forD + ' days' : ''}. Editable under SLA & Follow-up Rules.</p>` : l.cat === 'No Response' ? `<p class="sm" style="margin:0">Attempt <b>${l.noResp} of ${S.cfg.life.noRespMax}</b>. The lead closes automatically after ${S.cfg.life.noRespMax} unanswered attempts. Retries follow the original category (${esc(l.origCat || '—')}).</p>` : '<p class="sm" style="margin:0">No follow-up. A standardised reason is mandatory.</p>') : ''}</div></div>`;
@@ -233,7 +233,8 @@ function leadTab(l, tab) {
       dl([
         ['WhatsApp', l.wa ? bdg('Granted', 'ok') : bdg('Not granted', 'crit')],
         ['Email', l.em ? bdg('Granted', 'ok') : bdg('Not granted', 'crit')],
-        ['Automation rule', 'Messages are blocked without matching consent'],
+        ['Phone call', bdg(phConsent(l), l.ph === false ? 'crit' : l.ph ? 'ok' : '')],
+        ['Automation rule', 'Messages are blocked without matching consent; calls are blocked when phone-call consent is withdrawn'],
       ]),
     )}</div></div>`;
   }
@@ -276,10 +277,11 @@ function leadTab(l, tab) {
       dl([
         ['WhatsApp communication', l.wa ? bdg('Granted', 'ok') : bdg('Not granted', 'crit')],
         ['Email communication', l.em ? bdg('Granted', 'ok') : bdg('Not granted', 'crit')],
+        ['Phone call communication', bdg(phConsent(l), l.ph === false ? 'crit' : l.ph ? 'ok' : '')],
         ['Captured', fDT(l.enq) + ' (' + esc(l.src) + ')'],
       ]) +
         (can('leads', 'E')
-          ? `<div class="row" style="margin-top:12px"><button class="btn sm" data-act="toggleConsent" data-id="${l.id}" data-k="wa">${l.wa ? 'Withdraw' : 'Record'} WhatsApp consent</button><button class="btn sm" data-act="toggleConsent" data-id="${l.id}" data-k="em">${l.em ? 'Withdraw' : 'Record'} email consent</button></div>`
+          ? `<div class="row" style="margin-top:12px"><button class="btn sm" data-act="toggleConsent" data-id="${l.id}" data-k="wa">${l.wa ? 'Withdraw' : 'Record'} WhatsApp consent</button><button class="btn sm" data-act="toggleConsent" data-id="${l.id}" data-k="em">${l.em ? 'Withdraw' : 'Record'} email consent</button><button class="btn sm" data-act="toggleConsent" data-id="${l.id}" data-k="ph">${l.ph !== false ? 'Withdraw' : 'Record'} phone call consent</button></div>`
           : ''),
     )}${card('Documents', dc ? emptyBox('No documents uploaded', 'Student documents are collected at enrolment and visible in the Student 360° profile.') : emptyBox('Restricted', 'Student documents are visible to Centre Administrators, Admissions Heads and System Administrators.'))}</div>`;
   }
@@ -384,8 +386,9 @@ Object.assign(ACT, {
   },
   toggleConsent(d) {
     const l = leadById(d.id);
-    l[d.k] = !l[d.k];
-    addEv(l, 'sys', (d.k === 'wa' ? 'WhatsApp' : 'Email') + ' consent ' + (l[d.k] ? 'recorded' : 'withdrawn'));
+    // phone-call consent not recorded yet counts as given, so the first click withdraws it
+    l[d.k] = d.k === 'ph' ? l.ph === false : !l[d.k];
+    addEv(l, 'sys', { wa: 'WhatsApp', em: 'Email', ph: 'Phone call' }[d.k] + ' consent ' + (l[d.k] ? 'recorded' : 'withdrawn'));
     addAudit('Consent changed', l.id, d.k + ' → ' + l[d.k]);
     render();
     toast('Consent updated', 'ok');

@@ -66,6 +66,9 @@ export async function notify(repo: Repo, n: Parameters<typeof newNotification>[1
 /** Lead sources with no first-call SLA: a Manual lead is created by staff while the family is at the lab. Other follow-ups are unchanged. */
 export const SLA_EXEMPT_SOURCES = ['Walk-in', 'Manual']; // 'Manual' is the old name of 'Walk-in'
 export const needsFirstCall = (l: any) => !SLA_EXEMPT_SOURCES.includes(l?.src);
+/** Calls are blocked when the parent's phone-call consent is withdrawn and the rule is on (on unless switched off).
+ * Leads from before phone-call consent existed have none recorded and stay callable. */
+export const callBlocked = (cfg: any, l: any) => cfg?.consentReq?.ph !== false && l?.ph === false;
 
 export const addEv = (l: any, type: string, text: string, by = 'System') => {
   l.events = l.events || [];
@@ -165,7 +168,7 @@ export function templateParams(t: string, l: any, ctx: { progName: string; branc
 export interface NewLeadInput {
   student: string; parent: string; phone: string; email?: string; branch: string; prog: string; src: string;
   camp?: string; cat?: string; dob?: string; age?: number; school?: string; grade?: string; curr?: string;
-  wa?: boolean; em?: boolean; notes?: string; cslr?: string; enq?: string; external?: Record<string, unknown>;
+  wa?: boolean; em?: boolean; ph?: boolean; notes?: string; cslr?: string; enq?: string; external?: Record<string, unknown>;
 }
 
 /** opts.quiet: no per-lead notification (bulk import sends one summary); opts.noAutoMessages: no automatic welcome WhatsApp / e-mail. */
@@ -200,7 +203,7 @@ export async function createLead(repo: Repo, input: NewLeadInput, by = 'System',
     id, student: input.student, age: input.age || 0, dob: input.dob || '', parent: input.parent, phone: input.phone, email: input.email || '',
     branch: input.branch, prog: input.prog, src: input.src, camp: input.camp || '—', cat: 'New', stage: 'New Lead', cslr: null,
     enq: input.enq || now, fc: null, status: 'Open', noResp: 0, nextFU: null, last: now, school: input.school || '', grade: input.grade || '',
-    curr: input.curr || '', wa: !!input.wa, em: !!input.em, notes: input.notes || '', origCat: null, closeReason: '', lostReason: '',
+    curr: input.curr || '', wa: !!input.wa, em: !!input.em, ph: input.ph !== false, notes: input.notes || '', origCat: null, closeReason: '', lostReason: '',
     events: [], assign: [], avail: null, custom: {}, external: input.external || undefined, test: repo.isTest || undefined,
   };
   l.events.push({ at: l.enq, type: 'sys', text: `Lead created from ${l.src}${l.camp && l.camp !== '—' ? ' · ' + l.camp : ''}`, by });
