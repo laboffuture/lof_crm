@@ -59,6 +59,25 @@ export function parseReceived(v: unknown, cur?: string): string | null {
   const offsetMin = cur === 'INR' ? 330 : 240;
   return new Date(wall.getTime() - offsetMin * 6e4).toISOString();
 }
+/**
+ * Mobile from the sheet, tidied up: 7.769986046E9 (a number turned into scientific notation by Excel or an
+ * export) back to 7769986046, and Indian mobiles without a country code (9876543210, 09876543210, 919876543210)
+ * to +91 9876543210. Anything else is returned as it was and checked as usual.
+ */
+export function importPhone(v: unknown): string {
+  let s = txt(v, 40).replace(/^'+/, '');
+  const sci = s.match(/^(\d)(?:\.(\d+))?[eE]\+?(\d{1,2})$/);
+  if (sci) {
+    const digits = sci[1] + (sci[2] || ''), missing = +sci[3] - (digits.length - 1);
+    // only when the number is complete: a few trailing zeros may be dropped, a cut-off value (7.77E+09) is refused
+    if (missing < 0 || missing > 2 || digits.length < 8) return s;
+    s = digits + '0'.repeat(missing);
+  }
+  const d = s.replace(/[\s().-]/g, '');
+  if (!/^\+?\d+$/.test(d) || d.startsWith('+')) return s;
+  const m = d.match(/^(?:0091|91|0)?([6-9]\d{9})$/);
+  return m ? '+91 ' + m[1] : s;
+}
 const ageOn = (dob: string) => {
   const t = new Date(), b = new Date(dob + 'T00:00:00Z');
   let a = t.getUTCFullYear() - b.getUTCFullYear();
@@ -82,7 +101,7 @@ export async function importLeads(repo: Repo, user: User, rows: any[], o: Import
     const r = rows[i] && typeof rows[i] === 'object' ? rows[i] : {};
     const row = Number.isInteger(r.row) ? r.row : i + 2;
     const errs: string[] = [];
-    const student = txt(r.student, 120), parent = txt(r.parent, 120), phone = txt(r.phone, 20), email = txt(r.email, 160).toLowerCase();
+    const student = txt(r.student, 120), parent = txt(r.parent, 120), phone = importPhone(r.phone), email = txt(r.email, 160).toLowerCase();
     if (!student) errs.push('Student name is missing');
     if (!parent) errs.push('Parent name is missing');
     if (!phone) errs.push('Mobile is missing');

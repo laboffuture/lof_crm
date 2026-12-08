@@ -419,6 +419,7 @@ window.lofLeadTemplate = function () {
     [
       'Required: Received on, Student name, Parent name, Mobile (with country code, e.g. +971 50 123 4567).',
     ],
+    ['Indian 10-digit mobiles (9876543210) get +91 added automatically; other numbers need their country code.'],
     [
       'Received on (first column): the date and time the enquiry came in, as 20/11/2026 19:09:12 – UAE time for UAE branches, India time for India branches.',
     ],

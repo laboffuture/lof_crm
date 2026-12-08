@@ -1,7 +1,7 @@
 // Bulk lead import (Leads → Import leads): check every row first, then create them with the normal lead logic.
 import { describe, it, expect, beforeEach } from 'vitest';
 import { setup, USERS, doc, type TestCtx } from '../helpers/app';
-import { parseDay, parseReceived } from '../../src/domain/lead-import';
+import { parseDay, parseReceived, importPhone } from '../../src/domain/lead-import';
 
 let t: TestCtx;
 beforeEach(async () => { t = await setup(); });
@@ -112,6 +112,28 @@ describe('bulk lead import', () => {
     expect(r.status, r.text).toBe(200);
     expect(r.body.summary).toMatchObject({ total: 2000, ready: 2000, errors: 0 });
   }, 60000);
+
+  it('tidies up Indian mobiles and numbers in scientific notation', async () => {
+    expect(importPhone('7.769986046E9')).toBe('+91 7769986046');
+    expect(importPhone('9.87654321E9')).toBe('+91 9876543210'); // trailing zero dropped by the export
+    expect(importPhone('7.77E+09')).toBe('7.77E+09'); // cut off – refused below
+    expect(importPhone(9860123456)).toBe('+91 9860123456');
+    expect(importPhone('919860123456')).toBe('+91 9860123456');
+    expect(importPhone('09860123456')).toBe('+91 9860123456');
+    expect(importPhone('+91 98601 23456')).toBe('+91 98601 23456');
+    expect(importPhone('+971 55 1234567')).toBe('+971 55 1234567');
+    expect(importPhone('551234567')).toBe('551234567');
+    const r = await imp({
+      dryRun: false,
+      rows: [
+        { row: 2, enq: '20/11/2026 19:09:12', student: 'Sci Kid', parent: 'Sci Parent', phone: '7.769986046E9', branch: 'KRM', prog: 'ROB' },
+        { row: 3, enq: '20/11/2026 19:09:12', student: 'Cut Kid', parent: 'Cut Parent', phone: '7.77E+09', branch: 'KRM', prog: 'ROB' },
+      ],
+    });
+    expect(r.body.results[0]).toMatchObject({ status: 'created', phone: '+91 7769986046' });
+    expect(r.body.results[1].message).toMatch(/Mobile "7.77E\+09" is not valid/);
+    expect((await leadsNamed('Sci Kid'))[0].phone).toBe('+91 7769986046');
+  });
 
   it('reads the usual date formats', () => {
     expect(parseDay('2014-05-31')).toBe('2014-05-31');
