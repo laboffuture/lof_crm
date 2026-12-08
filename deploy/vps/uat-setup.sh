@@ -40,7 +40,7 @@ install -d -m 700 "$DATA_DIR" "$STATE_DIR"
 if [ ! -f "$ENV_FILE" ]; then
   step "UAT: settings and secrets ($ENV_FILE)"
   # Own secrets, so UAT sign-ins and two-step codes never work on the live CRM (and the other way round).
-  # APP_ENV stays production: other values show password-reset codes on screen, which must not happen on a public site.
+  # The UAT process sets its runtime mode in ecosystem.config.cjs.
   umask 077
   cat > "$ENV_FILE" <<EOF
 # LOF CRM – UAT copy ($DOMAIN). Read by wrangler (--env-file). Overrides [vars] in wrangler.toml.

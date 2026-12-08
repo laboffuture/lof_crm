@@ -457,6 +457,25 @@ SUB.callLog = (d, f) => {
     r.closed ? 'warn' : 'ok',
   );
 };
+function gupshupTemplateFor(template) {
+  const templates = S.gupshupTemplates || {};
+  return template?.ch === 'WhatsApp' && Object.hasOwn(templates, template.id) ? templates[template.id] : '';
+}
+
+function gupshupTemplatePreview(template) {
+  const text = template.body?.trim() || '';
+  return text === 'Message text is supplied by the approved Gupshup template.' ? '' : text;
+}
+
+function whatsappComposeMessage(template, lead) {
+  const id = gupshupTemplateFor(template);
+  if (!id) return F('Message', 'text', { t: 'textarea', rows: 5, v: msgFrom(template?.body || '', lead), req: 1 });
+  const preview = gupshupTemplatePreview(template);
+  return `<p class="muted sm">Approved Gupshup template ${esc(id)}</p>${preview
+    ? `<div class="f"><label for="waTemplatePreview">Message preview</label><textarea id="waTemplatePreview" rows="5" readonly>${esc(preview)}</textarea></div>`
+    : '<p class="muted sm">Ask an administrator to copy the approved text into Settings → Configuration → Communication to see a preview here.</p>'}`;
+}
+
 MODALS.wa = (m) => {
   const l = leadById(m.id);
   const ts = S.cfg.comms.filter((t) => t.ch === 'WhatsApp');
@@ -464,7 +483,7 @@ MODALS.wa = (m) => {
     title: 'WhatsApp – ' + l.parent,
     form: 'wa',
     ok: 'Send (simulated)',
-    body: `<input type="hidden" name="id" value="${l.id}">${!l.wa ? `<div class="banner" style="background:var(--crit-bg);color:var(--crit)">No WhatsApp consent recorded. Sending is blocked until consent is captured.</div>` : `<div class="banner">${ic('chat')}<span>WhatsApp Business is not connected – messages are recorded as simulated.</span></div>`}<div class="fgrid">${F('Template', 'tpl', { opts: ts.map((t) => [t.id, t.n + (t.auto ? ' (auto)' : '')]), v: ts[0].id, chg: 'tplFill' })}${F('Message', 'text', { t: 'textarea', rows: 5, full: 1, v: msgFrom(ts[0].body, l), req: 1 })}</div>`,
+    body: `<input type="hidden" name="id" value="${l.id}">${!l.wa ? `<div class="banner" style="background:var(--crit-bg);color:var(--crit)">No WhatsApp consent recorded. Sending is blocked until consent is captured.</div>` : `<div class="banner">${ic('chat')}<span>WhatsApp Business is not connected – messages are recorded as simulated.</span></div>`}<div class="fgrid">${F('Template', 'tpl', { opts: ts.map((t) => [t.id, t.n + (t.auto ? ' (auto)' : '')]), v: ts[0]?.id, chg: 'tplFill' })}<div class="f full" data-wa-compose-message>${whatsappComposeMessage(ts[0], l)}</div></div>`,
   };
 };
 MODALS.mail = (m) => {
@@ -481,25 +500,29 @@ CHG.tplFill = (el) => {
   const f = el.form,
     l = leadById(f.querySelector('[name=id]').value),
     t = S.cfg.comms.find((x) => x.id === el.value);
-  f.querySelector('[name=text]').value = msgFrom(t.body, l);
+  const waMessage = f.querySelector('[data-wa-compose-message]');
+  if (waMessage) waMessage.innerHTML = whatsappComposeMessage(t, l);
+  else f.querySelector('[name=text]').value = msgFrom(t.body, l);
 };
 ['wa', 'mail'].forEach(
   (k) =>
     (SUB[k] = (d, f) => {
-      if (!need(f, d, ['text'])) return;
       const l = leadById(d.id),
         wa = k === 'wa';
+      const t = S.cfg.comms.find((x) => x.id === d.tpl);
+      const gupshupId = wa && gupshupTemplateFor(t);
+      if (!gupshupId && !need(f, d, ['text'])) return;
       if (wa ? !l.wa : !l.em) {
         setErr(f, 'text', 'Blocked: no ' + (wa ? 'WhatsApp' : 'email') + ' consent recorded for this contact');
         return;
       }
-      const t = S.cfg.comms.find((x) => x.id === d.tpl);
+      const text = gupshupId ? gupshupTemplatePreview(t) || 'Gupshup template ' + gupshupId : d.text;
       S.comms.push({
         id: 'CM' + S.seq.cm++,
         lead: l.id,
         ch: wa ? 'WhatsApp' : 'Email',
         tpl: t ? t.n : 'Custom',
-        text: d.text,
+        text,
         at: nowIso(),
         status: 'Sent (simulated)',
         by: me().name,
@@ -507,7 +530,7 @@ CHG.tplFill = (el) => {
       addEv(
         l,
         'msg',
-        (wa ? 'WhatsApp' : 'Email') + ' sent (simulated): ' + d.text.slice(0, 80) + (d.text.length > 80 ? '…' : ''),
+        (wa ? 'WhatsApp' : 'Email') + ' sent (simulated): ' + text.slice(0, 80) + (text.length > 80 ? '…' : ''),
       );
       addAudit((wa ? 'WhatsApp' : 'Email') + ' sent', l.id, 'Template ' + (t ? t.n : 'custom'));
       closeModal();

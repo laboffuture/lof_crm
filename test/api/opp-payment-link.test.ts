@@ -131,6 +131,9 @@ describe('payment link from an opportunity', () => {
     expect(Object.fromEntries(rows.map((x: any) => [x.id, x.status]))).toEqual({ [a.body.id]: 'replaced', [b.body.id]: 'created' });
     const send = await t.call('POST', `/api/v1/payments/links/${b.body.id}/send`, { token: await t.login(USERS.priya), body: { channel: 'Email' } });
     expect(send.status).toBe(200);
+    expect(await doc(t, 'comm', send.body.commId)).toMatchObject({
+      ch: 'Email', text: expect.stringContaining(b.body.url),
+    });
   });
 });
 

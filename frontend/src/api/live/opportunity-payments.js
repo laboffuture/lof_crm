@@ -38,13 +38,11 @@ function oppLinksCard(o) {
       l.status === 'paid' && l.apply_error ? ['Paid – enrol by hand', 'crit'] : LINK_ST[l.status] || [l.status, ''];
     var act =
       l.status === 'created' && canShareLink()
-        ? '<button class="btn sm" data-act="copy" data-v="' +
-          esc(l.url) +
-          '">Copy</button> <button class="btn sm" data-act="plSend" data-id="' +
+        ? '<button class="btn sm" data-act="plOpen" data-id="' +
           esc(l.id) +
-          '" data-ch="WhatsApp">WhatsApp</button> <button class="btn sm" data-act="plSend" data-id="' +
-          esc(l.id) +
-          '" data-ch="Email">E-mail</button>'
+          '" data-opp="' +
+          esc(o.id) +
+          '">Open link</button>'
         : l.status === 'paid' && !l.apply_error
           ? '<span class="mono xs">' + esc(l.enrollment_id) + '</span>'
           : '';
@@ -118,6 +116,7 @@ function oppLinksCard(o) {
 ACT.oppPlOpen = function (d) {
   S.plF = '';
   S.plQ = d.id;
+  changePL(1);
   go('payLinks');
 };
 var _oppPage = PAGES.opp;
@@ -141,8 +140,16 @@ ACT.oppPayLink = function (d) {
   if (S.paymentSandbox) return;
   ACT.enrollOpp({ ...d, viaLink: true });
 };
+// The server lists eligible UAT branches only for configured sandbox environments.
+function wizCanTestCheckout(w, fee = w?.calc?.f) {
+  return S.paymentSandbox && !w?.opp && fee?.cur === 'INR' &&
+    S.uatCheckoutBranches?.includes(fee.branch) && can('enrollments', 'C') && can('payments', 'C');
+}
 // Why the wizard cannot take an online payment link here ('' = it can)
 function wizOnlineBlocked(w) {
+  if (wizCanTestCheckout(w)) return '';
+  if (S.paymentSandbox && S.uatCheckoutBranches?.length)
+    return 'For sandbox checkout, leave Linked admission blank and choose an eligible INR branch.';
   if (!w || !w.opp) return 'Online payment links are created from an Opportunity – start the enrolment from one';
   if (S.paymentSandbox) return 'Easebuzz is in test mode – online links cannot be sent to parents';
   if (!canShareLink()) return 'Your role cannot share payment links';
@@ -189,6 +196,8 @@ PAGES.wizard = function (rt) {
   if (w && w.step === 2) {
     // Step 2: "Payment via" – Offline (counter payment in step 3) or Online (payment link in step 3)
     var why = wizOnlineBlocked(w);
+    var sandboxAvailable = wizCanTestCheckout(w);
+    if (S.paymentSandbox && !sandboxAvailable) w.viaLink = false;
     var radio = function (v, label, sub, on, off) {
       return (
         '<label style="display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:8px;cursor:' +
@@ -217,7 +226,9 @@ PAGES.wizard = function (rt) {
       radio(
         'online',
         '2. Online',
-        why ? esc(why) : 'Send a payment link – the student is enrolled automatically when the parent pays',
+        why ? esc(why) : sandboxAvailable
+          ? 'Create an Easebuzz sandbox link for this test enrolment'
+          : 'Send a payment link – the student is enrolled automatically when the parent pays',
         !!w.viaLink,
         !!why,
       ) +
@@ -241,15 +252,18 @@ PAGES.wizard = function (rt) {
     );
   }
   if (!w || !w.viaLink) return h;
+  var sandbox = wizCanTestCheckout(w, w.fee || w.calc?.f);
   h = h.replace('3. Payment &amp; confirm', '3. Payment link').replace('3. Payment & confirm', '3. Payment link');
   var o = w.opp && oppById(w.opp);
   h = h.replace(
     '<div class="step">',
     '<div class="banner" style="margin-bottom:12px">' +
       ic('link') +
+      (sandbox ? '<span>Easebuzz sandbox checkout. Save the test enrolment to generate its payment link.</span>' :
       '<span>Payment link for <b>' +
       esc(o ? o.student : '') +
-      '</b>: fill in the enrolment details the parent would give at the counter. Nothing is enrolled yet – the student is enrolled automatically as soon as the parent pays through the link.</span></div><div class="step">',
+      '</b>: fill in the enrolment details the parent would give at the counter. Nothing is enrolled yet – the student is enrolled automatically as soon as the parent pays through the link.</span>') +
+      '</div><div class="step">',
   );
   if (w.step === 3 && w.fee) {
     var c = calcFee(w.fee, w.disc, w.mode === 'new'),
@@ -270,7 +284,8 @@ PAGES.wizard = function (rt) {
       );
     };
     var form =
-      '<form id="wf3" data-submit="wizLink"><div class="sec" style="margin-top:0">What the parent pays through the link</div>' +
+      '<form id="wf3" data-submit="wizLink"><div class="sec" style="margin-top:0">' +
+      (sandbox ? 'Sandbox checkout amount' : 'What the parent pays through the link') + '</div>' +
       (sch.length > 1
         ? opt(
             'first',
@@ -292,11 +307,15 @@ PAGES.wizard = function (rt) {
           form +
           '<div class="banner" style="margin-top:12px">' +
           ic('check') +
-          '<span>Send the link to the parent by WhatsApp or e-mail. When they pay, the student is enrolled, the receipt is issued. LMS delivery starts once the fee is fully paid – no one needs to finish the enrolment by hand.</span></div>'
+          (sandbox
+            ? '<span>Open the sandbox link to complete a test payment.</span>'
+            : '<span>Send the link to the parent by WhatsApp or e-mail. When they pay, CRM enrols the student, issues a receipt, and starts LMS delivery.</span>') +
+          '</div>'
         );
       },
     );
-    h = h.replace('>Complete enrolment</button>', '>' + ic('link') + ' Create payment link</button>');
+    h = h.replace('>Complete enrolment</button>', '>' + ic('link') +
+      (sandbox ? ' Save and create sandbox link' : ' Create payment link') + '</button>');
   }
   return h;
 };
@@ -304,13 +323,38 @@ CHG.wizPlan = function (el) {
   if (S.wiz) S.wiz.linkPlan = el.value;
 };
 var _wizFinish = SUB.wizFinish;
+var _wizSaved = wizSaved;
+wizSaved = function (w) {
+  const order = w.pendingSave?.enrollmentId;
+  const plan = S.wiz === w && S.route.page === 'wizard' && w.paymentDraft?.sandboxPlan;
+  _wizSaved(w);
+  if (!order || !plan) return;
+  const first = enrById(order)?.sched?.[0];
+  const owner = S;
+  const route = S.route;
+  req('POST', '/payments/links', { enrollmentId: order, amount: plan === 'first' ? first?.amt : undefined })
+    .then((link) => {
+      if (S !== owner) return;
+      invalidatePaymentLinks();
+      if (S.route === route) openModal('plink', { link });
+    })
+    .catch((error) => {
+      if (S === owner && error.message !== 'Signed out') toast(error.message + ' Retry under Payments → Collect.', 'err');
+    });
+};
 SUB.wizLink = function (d, f) {
   var w = S.wiz;
   if (!w || !w.viaLink || !w.fee || w.linkSaving) return;
   var oppId = w.opp;
   var c = calcFee(w.fee, w.disc, w.mode === 'new'),
     sch = buildSched(termById(w.term), c.total, TODAY);
-  var plan = d.plan || w.linkPlan || (sch.length > 1 ? 'first' : 'full');
+  var plan = sch.length > 1 ? d.plan || w.linkPlan || 'first' : 'full';
+  if (S.paymentSandbox) {
+    if (!wizCanTestCheckout(w, w.fee)) return toast(wizOnlineBlocked(w), 'warn');
+    _wizFinish({ amt: '0', sandboxPlan: plan }, f);
+    if (w.pendingSave) return flush();
+    return;
+  }
   var amount = plan === 'full' ? c.total : sch[0].amt;
   var btn = document.querySelector('[data-act="wizNext"]');
   if (btn) btn.disabled = true;
@@ -336,7 +380,9 @@ SUB.wizLink = function (d, f) {
         changes: changes,
         amount: amount,
       }).then(function (r) {
-        if (S !== state || S.wiz !== w) return;
+        if (S !== state) return;
+        invalidatePaymentLinks();
+        if (S.wiz !== w) return;
         if (r.oppDoc) mergeDocs([{ coll: 'opps', doc: r.oppDoc }]);
         S.wiz = null;
         S.wizQ = '';

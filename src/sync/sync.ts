@@ -194,7 +194,7 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
     const prog = programs.find((p) => p.id === e.prog);
     const status = op === 'cancel' ? 'Pending' : 'Awaiting Payment';
     return { id, enr: e.id, stu: e.stu, op, status, contract: LMS_CONTRACT, mid: null, cid: items[0]?.track || '—', credits: op === 'enrol' ? items.flatMap((item: any) => item.credits) : [], course: `${prog?.name || e.prog} · ${e.pkg}`, mode: op, last: now, err: '', attempts: 0,
-      hist: [{ at: now, s: status, msg: op === 'cancel' ? 'Cancel call queued after withdrawal' : 'Purchase waits until the order is fully paid' }], ...(e.test ? { test: true } : {}) };
+      hist: [{ at: now, s: status, msg: op === 'cancel' ? 'Cancel call queued after withdrawal' : 'Purchase waits for payment of the first scheduled amount' }], ...(e.test ? { test: true } : {}) };
   };
   const isCounsellor = (id: unknown) => staffList.some((s) => s.id === id && s.role === 'Counsellor' && s.status === 'Active');
 
@@ -664,7 +664,7 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
         const atEnrolment = P('enrollments', 'C') && isNew('enr', d.enr);
         if (!P('payments', 'C') && !atEnrolment) { reject(c, `${user.role} cannot record payments`); break; }
         if (!e || !inScope(e.branch) || e.status === 'Withdrawn') { reject(c, 'Enrolment not found, withdrawn or outside your branch access'); break; }
-        if (e.sandboxSource || e.uatCheckout) { reject(c, 'Use the Easebuzz sandbox to pay this test enrolment'); break; }
+        if (e.sandboxSource) { reject(c, 'Record offline payments on the original enrolment'); break; }
         const amt = r2(num(d.amt));
         const dbPaid = isNew('enr', d.enr) ? 0 : (await repo.many<any>('payment', 'ref1=?', [d.enr])).filter((p) => p.status !== 'Cancelled').reduce((a, p) => a + p.amt, 0);
         const batchPaid = receiptFor.filter((p) => p.enr === d.enr).reduce((a, p) => a + p.amt, 0);
@@ -686,7 +686,7 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
         const p = { id: d.id, enr: e.id, stu: e.stu, amt, cur: e.cur, method: d.method, ref: d.method === 'Cash' ? '—' : ref, at, rc: null as string | null, status: 'Recorded', by: user.id, branch: e.branch, ...(e.test ? { test: true } : {}) };
         receiptFor.push(p);
         postPaymentsFor.add(e.id);
-        jobs.push({ kind: 'erp_payment', id: d.id });
+        if (!e.uatCheckout) jobs.push({ kind: 'erp_payment', id: d.id });
         writes.push({ type, doc: p, coll: c.coll });
         break;
       }

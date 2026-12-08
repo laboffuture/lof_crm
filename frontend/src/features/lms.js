@@ -42,7 +42,7 @@ function lmsEnrolmentSummary(e) {
     'Access valid until ' +
       esc(dayFmt(e.lmsValidUntil || addDays(addMonthsDay(e.date, +S.cfg.lms.validMonths || 12), -1))) +
       '.',
-    'Purchase after full payment. No payment data is sent.',
+    'Purchase after the first instalment or full upfront payment. No payment data is sent.',
   );
   return lines.join('<br>');
 }
@@ -139,7 +139,7 @@ CFG.lms = () => {
   ]
     .map((t) => `<a class="${tab === t[0] ? 'on' : ''}" data-act="lmsTab" data-t="${t[0]}" tabindex="0">${t[1]}</a>`)
     .join('')}</div>`;
-  const banner = `<div class="banner">${ic('alert')}<span>LOF CRM to LMS Integration Guide v1.1 (2 November 2026). Send a <b>purchase after full payment</b> and a <b>cancel on withdrawal</b>. Receipt means the order reached LMS; staff processing and student access verification are separate. <b>No payment or refund data is sent.</b>${L.confirmed ? '' : ' Track and Credit codes below are <b>placeholders</b> until LOF issues the real list.'}</span></div>`;
+  const banner = `<div class="banner">${ic('alert')}<span>CRM sends a <b>purchase after the first instalment or full upfront payment</b> and a <b>cancel on withdrawal</b>. Receipt confirms that the order reached LMS. Staff processing and student access verification follow. <b>No payment or refund data is sent.</b>${L.confirmed ? '' : ' Track and Credit codes below are <b>placeholders</b> until LOF issues the real list.'}</span></div>`;
   let body = '';
   if (tab === 'calls') {
     const tb = (sec) =>
@@ -381,15 +381,22 @@ SUB.cfg_lmsBranches = (d) => {
   );
 };
 
+function lmsPaymentReady(e) {
+  if (e.payStatus === 'Paid') return true;
+  if (!e.sched || e.sched.length < 2) return false;
+  const first = e.sched.find((item) => item.amt > 0);
+  return !!first && e.paid >= first.amt - 0.005;
+}
+
 function runSync(id) {
   const m = S.ms.find((x) => x.id === id);
   if (!m) return;
   const e = enrById(m.enr),
     s = stuById(m.stu),
     op = m.op || 'enrol';
-  if (op === 'enrol' && e.payStatus !== 'Paid') {
+  if (op === 'enrol' && !lmsPaymentReady(e)) {
     m.status = 'Awaiting Payment';
-    toast('LMS purchase waits until full payment', 'warn');
+    toast('LMS purchase waits for payment of the first scheduled amount', 'warn');
     render();
     return;
   }
@@ -483,7 +490,7 @@ PAGES.integration = () => {
       dl([
         ['Status', bdg(I.lms.on ? 'Enabled' : 'Not connected – simulated', I.lms.on ? 'ok' : 'warn')],
         ['Endpoint and token', 'Server secrets (LMS_URL, LMS_TOKEN)'],
-        ['Calls', 'Purchase after full payment · cancel on withdrawal'],
+        ['Calls', 'Purchase after first scheduled payment · cancel on withdrawal'],
         ['Retry limit / interval', I.lms.retryMax + ' attempts · every ' + I.lms.retryMin + ' min'],
         ['Failure alerts to', esc(I.lms.notify)],
         ['Duplicate protection', 'The LMS applies each reference (enrolment ID) once'],

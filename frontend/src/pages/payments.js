@@ -56,7 +56,17 @@ CHG.payInst = (el) => {
   }
 };
 
+CHG.payChannel = (el) => {
+  const form = el.form;
+  const online = el.value === 'online';
+  S.payChannel = { enr: form.elements.id.value, value: el.value };
+  form.querySelector('[data-payment-offline]').hidden = online;
+  form.querySelector('[data-payment-offline] button').disabled = online;
+  form.querySelector('[data-act="payLink"]').hidden = !online;
+};
+
 PAGES.payCollect = () => {
+  const connected = !!window.LOF_API;
   const es = S.enr
     .filter(
       (e) =>
@@ -71,7 +81,7 @@ PAGES.payCollect = () => {
   let right = completed
     ? '<div role="status">' +
       (sandboxPaid
-        ? emptyBox('Sandbox payment confirmed', 'Open Payments → Records for the test receipt.')
+        ? emptyBox('Test enrolment paid in full', 'Open Payments → Records for the test receipt.')
         : emptyBox('Payment confirmed', 'The enrolment is paid in full. Open Payments → Records for the receipt.')) +
       '</div>'
     : emptyBox('Select an enrolment', 'Choose an enrolment with an outstanding balance to record a payment.');
@@ -79,9 +89,16 @@ PAGES.payCollect = () => {
     const s = stuById(pick.stu),
       out = r2(pick.total - pick.paid);
     const nr = (S.seq.rc[pick.branch] || 0) + 1;
-    const paymentFields = usesUatSandboxCheckout(pick)
-      ? ''
-      : `${F('Payment method', 'method', { opts: S.cfg.pm, v: 'Card' })}${F('Payment reference', 'ref', { help: 'Card/UPI/bank reference. Required for non-cash.' })}${F('Transaction date', 'date', { t: 'date', v: TODAY, max: TODAY })}${F('Receipt number', 'rc', { v: 'RC-' + pick.branch + '-26-' + String(nr).padStart(4, '0') + ' (auto)', dis: 1 })}${F('Payment status', 'st', { v: 'Recorded (simulated)', dis: 1 })}`;
+    const channel = S.payChannel?.enr === pick.id ? S.payChannel.value : usesUatSandboxCheckout(pick) ? 'online' : 'offline';
+    const online = connected && channel === 'online';
+    const paymentChannel = connected
+      ? F('Collect via', 'channel', { opts: [['online', 'Online payment link'], ['offline', 'Record payment received offline']], v: channel, chg: 'payChannel' })
+      : '';
+    const receipt = pick.test ? 'Assigned when recorded (test receipt)' : 'RC-' + pick.branch + '-26-' + String(nr).padStart(4, '0') + ' (auto)';
+    const paymentFields = `${F('Payment method', 'method', { opts: S.cfg.pm, v: 'Card' })}${F('Payment reference', 'ref', { help: 'Card/UPI/bank reference. Required for non-cash.' })}${F('Transaction date', 'date', { t: 'date', v: TODAY, max: TODAY })}${F('Receipt number', 'rc', { v: receipt, dis: 1 })}`;
+    const onlineButton = connected
+      ? `<button class="btn primary" type="button" style="margin-top:12px" data-act="payLink" data-id="${esc(pick.id)}"${online ? '' : ' hidden'}>${ic('link')} ${S.paymentSandbox ? 'Create sandbox payment link' : 'Create payment link'}</button>`
+      : '';
     right = `${dl([
       ['Student', `<a ${sgo(s.id)}>${esc(s.first + ' ' + s.last)}</a> <span class="mono muted">${s.id}</span>`],
       ['Branch', esc(branchName(pick.branch))],
@@ -97,7 +114,7 @@ PAGES.payCollect = () => {
       ['Paid so far', money(pick.paid, pick.cur)],
       ['Outstanding', `<b style="color:var(--crit)">${money(out, pick.cur)}</b>`],
       ['Payment term', esc(termName(pick.term))],
-    ])}<div class="sec">Instalments</div>${payInstTable(pick)}<form id="payf" data-submit="pay" style="margin-top:14px"><input type="hidden" name="id" value="${pick.id}"><div class="fgrid">${F('Amount (' + pick.cur + ')', 'amt', { t: 'number', min: 0.01, step: '0.01', v: payAmtDefault(pick), req: 1 })}${paymentFields}</div><div class="row" style="margin-top:12px"><button class="btn primary" type="submit">Record payment (simulated)</button></div></form>`;
+    ])}<div class="sec">Instalments</div>${payInstTable(pick)}<form id="payf" data-submit="pay" style="margin-top:14px"><input type="hidden" name="id" value="${esc(pick.id)}"><div class="fgrid">${F('Amount (' + pick.cur + ')', 'amt', { t: 'number', min: 0.01, step: '0.01', v: payAmtDefault(pick), req: 1 })}${paymentChannel}</div><div data-payment-offline${online ? ' hidden' : ''}><div class="fgrid" style="margin-top:12px">${paymentFields}</div><div class="row" style="margin-top:12px"><button class="btn primary" type="submit"${online ? ' disabled' : ''}>${connected ? 'Record payment' : 'Record payment (simulated)'}</button></div></div>${onlineButton}</form>`;
   }
   const hist = pick
     ? card(
@@ -108,7 +125,7 @@ PAGES.payCollect = () => {
             { h: 'Date', f: (p) => fDT(p.at) },
             { h: 'Receipt', f: (p) => `<a data-act="receipt" data-id="${p.id}" class="mono">${p.rc}</a>` },
             { h: 'Amount', f: (p) => money(p.amt, p.cur), r: 1 },
-            { h: 'Method', f: (p) => p.method },
+            { h: 'Method', f: paymentMethodLabel },
             { h: 'Reference', f: (p) => esc(p.ref) },
           ],
           paymentRecordsForView().filter((p) => p.stu === pick.stu && p.status !== 'Cancelled'),
@@ -118,8 +135,9 @@ PAGES.payCollect = () => {
       )
     : '';
   return (
-    ph('Payment Collection', 'Record fees received at the front desk') +
-    `<div class="banner">${ic('alert')}Payment gateway: <b>${esc(S.cfg.integ.pay.provider)}</b> – not connected. Payments are recorded manually and shown as <b>Recorded (simulated)</b>; nothing is processed.</div><div class="grid" style="grid-template-columns:minmax(260px,1fr) minmax(0,1.6fr)">${card(
+    ph('Payment Collection', connected ? 'Create an online payment link or record a payment already received' : 'Record fees received at the front desk') +
+    (connected ? '' : `<div class="banner">${ic('alert')}Payments recorded in the demo are simulated.</div>`) +
+    `<div class="grid" style="grid-template-columns:minmax(260px,1fr) minmax(0,1.6fr)">${card(
       'Outstanding balances',
       es.length
         ? `<div class="list" style="margin:-14px">${es
@@ -137,19 +155,23 @@ ACT.payPick = (d) => {
   S.payPick = d.id;
   render();
 };
-SUB.pay = (d, f) => {
+function payAmountIsValid(f, amt, e) {
   clearErrs(f);
-  const e = enrById(d.id),
-    out = r2(e.total - paymentEnrolment(e).paid),
-    amt = +d.amt;
+  const out = r2(e.total - e.paid);
   if (!(amt > 0)) {
     setErr(f, 'amt', 'Enter an amount greater than zero');
-    return;
+    return false;
   }
   if (amt > out + 0.005) {
     setErr(f, 'amt', 'Amount exceeds the outstanding balance (' + money(out, e.cur) + ')');
-    return;
+    return false;
   }
+  return true;
+}
+SUB.pay = (d, f) => {
+  if (d.channel === 'online') return;
+  const e = enrById(d.id), amt = +d.amt;
+  if (!payAmountIsValid(f, amt, paymentEnrolment(e))) return;
   if (d.method !== 'Cash' && !String(d.ref).trim()) {
     setErr(f, 'ref', 'Reference is required for ' + d.method);
     return;
@@ -164,18 +186,19 @@ SUB.pay = (d, f) => {
     me().id,
   );
   const s = stuById(e.stu);
+  const recorded = !window.LOF_API ? 'Payment recorded (simulated)' : e.test ? 'Test payment recorded' : 'Payment recorded';
   notify(
     'pay',
     'ok',
-    'Payment received (simulated): ' + money(amt, e.cur) + ' – ' + s.first + ' ' + s.last + ', ' + d.method,
+    recorded + ': ' + money(amt, e.cur) + ' – ' + s.first + ' ' + s.last + ', ' + d.method,
     { page: 'payRecords' },
     ['Reception', 'Centre Administrator', 'Management'],
     e.branch,
   );
-  addAudit('Payment recorded (simulated)', p.id, money(amt, e.cur) + ' · ' + d.method + ' · ' + p.rc);
+  addAudit(recorded, p.id, money(amt, e.cur) + ' · ' + d.method + ' · ' + p.rc);
   render();
   openModal('receipt', { id: p.id });
-  toast('Payment recorded (simulated) – receipt ' + p.rc, 'ok');
+  toast(recorded, 'ok');
 };
 MODALS.receipt = (m) => {
   const p = paymentRecordsForView().find((x) => x.id === m.id);
@@ -236,7 +259,7 @@ PAGES.payRecords = () => {
           { h: 'Enrolment', f: (p) => p.enr },
           { h: 'Programme', f: (p) => esc(PNAME(enrById(p.enr).prog)) },
           { h: 'Amount', f: (p) => money(p.amt, p.cur), r: 1, s: (p) => toAED(p.amt, p.cur) },
-          { h: 'Method', f: (p) => p.method },
+          { h: 'Method', f: paymentMethodLabel },
           { h: 'Reference', f: (p) => esc(p.ref) },
           { h: 'Receipt', f: (p) => `<a data-act="receipt" data-id="${p.id}" class="mono">${p.rc}</a>` },
           {
@@ -312,7 +335,7 @@ PAGES.receipts = () => {
             f: (p) => money(p.amt, p.cur) + (p.status === 'Cancelled' ? ' ' + bdg('Cancelled', 'crit') : ''),
             r: 1,
           },
-          { h: 'Method', f: (p) => p.method },
+          { h: 'Method', f: paymentMethodLabel },
           { h: '', f: (p) => `<button class="btn sm" data-act="receipt" data-id="${p.id}">Preview</button>` },
         ],
         ps,

@@ -6,11 +6,11 @@ import { settleLink } from './workflows';
 import { isUatEnrollment } from './uat-policy';
 import { inList } from '../lib/auth';
 
-const sandboxViewEnabled = (env: Env) => env.APP_ENV !== 'production' && (env.EASEBUZZ_ENV || 'test') === 'test';
+export const sandboxPaymentViewEnabled = (env: Env) => env.APP_ENV !== 'production' && (env.EASEBUZZ_ENV || 'test') === 'test';
 
 /** Present verified sandbox receipts against the source enrolment in the non-production CRM. */
 export async function sandboxPaymentRecords(env: Env, scope: string[], enrollmentId?: string) {
-  if (!sandboxViewEnabled(env) || !scope.length) return [];
+  if (!sandboxPaymentViewEnabled(env) || !scope.length) return [];
   const rows = await env.DB.prepare(`
     SELECT json_set(p.data, '$.enr', original.id, '$.stu', original.ref1, '$.branch', original.branch,
       '$.sandboxEnrollmentId', checkout.id) AS data
@@ -28,14 +28,14 @@ export async function sandboxPaymentRecords(env: Env, scope: string[], enrollmen
 
 /** Keep the delivered reference and its source enrollment available to the LMS view. */
 export async function sandboxLmsRecords(env: Env, scope: string[]) {
-  if (!sandboxViewEnabled(env) || !scope.length) return [];
+  if (!sandboxPaymentViewEnabled(env) || !scope.length) return [];
   const rows = await env.DB.prepare(`
     SELECT call.data, original.id AS enrollmentId, original.ref1 AS studentId
     FROM docs call
     JOIN docs checkout ON checkout.type='enrollment' AND checkout.id=call.ref1 AND checkout.is_test=1
     JOIN docs original ON original.type='enrollment' AND original.id=json_extract(checkout.data,'$.sandboxSource')
     WHERE call.type='moodle_sync' AND call.is_test=1 AND json_extract(checkout.data,'$.ms')=call.id
-      AND json_extract(checkout.data,'$.payStatus')='Paid' AND call.status<>'Awaiting Payment'
+      AND json_extract(checkout.data,'$.payStatus') IN ('Paid','Partially paid') AND call.status<>'Awaiting Payment'
       AND original.is_test=0 AND original.branch IN (${inList(scope)})
   `).bind(...scope).all<{ data: string; enrollmentId: string; studentId: string }>();
   return rows.results.map(({ data, ...source }) => ({ ...source, call: JSON.parse(data) }));

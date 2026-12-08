@@ -8,12 +8,15 @@ import { doc, setup, stubFetch, USERS } from '../helpers/app';
 afterEach(() => vi.unstubAllGlobals());
 
 it.each([
-  { name: 'default LOF endpoint', endpoint: UAT_LMS_URL, allowlisted: undefined, lmsBranch: 'AW' },
-  { name: 'configured UAT endpoint', endpoint: 'https://alternate.lms.test/crm_api.php', allowlisted: 'https://alternate.lms.test/crm_api.php', lmsBranch: 'TEST-CENTRE' },
-])('settles the selected CRM enrolment once using database mappings at the $name', async ({ endpoint, allowlisted, lmsBranch }) => {
+  { name: 'deployed UAT with full payment', appEnv: 'staging', endpoint: UAT_LMS_URL, allowlisted: undefined, lmsBranch: 'AW', term: 'PT1' },
+  { name: 'local UAT with instalments', appEnv: 'development', endpoint: 'https://alternate.lms.test/crm_api.php', allowlisted: 'https://alternate.lms.test/crm_api.php', lmsBranch: 'TEST-CENTRE', term: 'PT3' },
+])('settles the selected CRM enrolment once using database mappings in $name', async ({ appEnv, endpoint, allowlisted, lmsBranch, term }) => {
   const t = await setup({
-    INTEGRATION_MODE: 'auto', EASEBUZZ_ENV: 'test', LMS_URL: endpoint, LMS_UAT_URL: allowlisted,
+    APP_ENV: appEnv, INTEGRATION_MODE: 'auto', EASEBUZZ_ENV: 'test', LMS_URL: endpoint, LMS_UAT_URL: allowlisted,
     EASEBUZZ_KEY: 'fixture-key', EASEBUZZ_SALT: 'fixture-salt',
+    GUPSHUP_PAYMENT_APP_NAME: 'fixture-payment-app', GUPSHUP_PAYMENT_SOURCE: '+919876543211',
+    GUPSHUP_PAYMENT_TEMPLATE_ID: 'fixture-payment-template', GUPSHUP_PAYMENT_APP_TOKEN: 'fixture-payment-app-token',
+    GUPSHUP_CLIENT_ID: '2000000000', GUPSHUP_API_TOKEN: 'fixture-enterprise-token',
   });
   const repo = new Repo(t.env.DB);
   const branch = { ...await doc(t, 'branch', 'BLR'), id: 'MUM-01', name: 'Mumbai Test Centre', cur: 'INR' };
@@ -26,6 +29,8 @@ it.each([
   await repo.put('fee', fee);
   await t.setCfg((cfg) => {
     cfg.integ.pay.on = true;
+    cfg.integ.wa.on = true;
+    cfg.integ.erp.on = true;
     cfg.integ.lms.on = true;
     cfg.lms.confirmed = true;
     cfg.lms.packages = { [fee.prog]: { [fee.pkg]: { track: 'TEST-TRACK', credits: ['TEST-CREDIT'] } } };
@@ -38,7 +43,7 @@ it.each([
   await repo.create('student', student);
   const enrollment = {
     id: 'EN-26-0801', stu: student.id, branch: branch.id, prog: fee.prog, pkg: fee.pkg, date: today,
-    term: 'PT1', total: calcFee(fee, null, false, branch).total, sandboxCheckout: true,
+    term, total: calcFee(fee, null, false, branch).total, sandboxCheckout: true,
   };
   const changes = [{ coll: 'enr', id: enrollment.id, op: 'upsert', doc: enrollment }];
   const token = await t.login(USERS.admin);
@@ -54,13 +59,26 @@ it.each([
   expect(bootstrap.body.server.payments.uatCheckoutBranches).toContain(branch.id);
 
   const lmsRequests: any[] = [];
+  const checkoutAmounts = new Map<string, string>();
   const lmsUrl = new RegExp('^' + endpoint.replaceAll('.', '\\.') + '$');
   const { calls } = stubFetch([
-    [/^https:\/\/testpay\.easebuzz\.in\/payment\/initiateLink$/, () => ({ json: { status: 1, data: 'fixture-checkout' } })],
-    [/^https:\/\/testdashboard\.easebuzz\.in\/transaction\/v2\/retrieve$/, ({ body }) => ({ json: {
-      status: true, msg: [{ txnid: new URLSearchParams(body).get('txnid'), status: 'success',
-        amount: enrollment.total.toFixed(2), currency: 'INR', easepayid: 'fixture-payment', mode: 'UPI' }],
-    } })],
+    [/^https:\/\/mediaapi\.smsgupshup\.com\/GatewayAPI\/rest$/, () => ({
+      json: { response: { status: 'success', id: 'fixture-enterprise-message-id' } },
+    })],
+    [/^https:\/\/api\.gupshup\.io\/wa\/api\/v1\/template\/msg$/, () => ({
+      status: 202, json: { status: 'submitted', messageId: 'fixture-gupshup-payment-id' },
+    })],
+    [/^https:\/\/testpay\.easebuzz\.in\/payment\/initiateLink$/, ({ body }) => {
+      const params = new URLSearchParams(body);
+      checkoutAmounts.set(params.get('txnid')!, params.get('amount')!);
+      return { json: { status: 1, data: 'fixture-checkout' } };
+    }],
+    [/^https:\/\/testdashboard\.easebuzz\.in\/transaction\/v2\/retrieve$/, ({ body }) => {
+      const txnid = new URLSearchParams(body).get('txnid')!;
+      return { json: { status: true, msg: [{
+        txnid, status: 'success', amount: checkoutAmounts.get(txnid), currency: 'INR', easepayid: 'fixture-' + txnid, mode: 'UPI',
+      }] } };
+    }],
     [lmsUrl, ({ body }) => {
       const request = JSON.parse(body);
       if (request.wsfunction === 'local_lofplatform_erp_catalogue') {
@@ -77,23 +95,84 @@ it.each([
   expect(order).not.toHaveProperty('sandboxSource');
   expect(order).not.toHaveProperty('sandboxCheckout');
   expect(await doc(t, 'moodle_sync', order.ms)).toMatchObject({ status: 'Awaiting Payment', test: true });
-  const startCheckout = () => t.call('POST', '/api/v1/payments/links', { token, body: { enrollmentId: enrollment.id } });
-  const link = await startCheckout();
+  const startCheckout = (amount: number) => t.call('POST', '/api/v1/payments/links', { token, body: { enrollmentId: enrollment.id, amount } });
+  const amount = order.sched[0].amt;
+  const link = await startCheckout(amount);
   expect(link.status, link.text).toBe(201);
   expect(link.body).toMatchObject({ enrollmentId: enrollment.id, sandbox: true });
-  expect((await startCheckout()).body.id).toBe(link.body.id);
+  expect(link.body.url).toBe(t.env.APP_BASE_URL + '/webhooks/pay/l/' + link.body.id);
+  expect(Date.parse(link.body.expiresAt) - Date.now()).toBeGreaterThan(14.9 * 60_000);
+  expect(Date.parse(link.body.expiresAt) - Date.now()).toBeLessThanOrEqual(15 * 60_000);
+  const openCheckout = () => t.call('GET', '/webhooks/pay/l/' + link.body.id);
+  const redirect = await openCheckout();
+  expect(redirect.status).toBe(302);
+  expect(redirect.headers.get('Location')).toBe('https://testpay.easebuzz.in/pay/fixture-checkout');
+  await t.sql('UPDATE payment_links SET created_at=?,expires_at=? WHERE id=?',
+    new Date(Date.now() - 12 * 60_000).toISOString(), new Date(Date.now() + 3 * 60_000).toISOString(), link.body.id);
+  expect((await startCheckout(amount)).body.id).toBe(link.body.id);
+  const history = (auth = token) => t.call('GET', '/api/v1/payments/link-list?q=' + link.body.id, { token: auth });
+  const pending = await history();
+  expect(pending.status).toBe(200);
+  expect(pending.body).toMatchObject({ total: 1, items: [{
+    id: link.body.id, sandbox: true, status: 'created', enrollment: enrollment.id, student: 'UAT Learner',
+    parent: 'UAT Parent', createdBy: 'Vikram Sethi', sendHistory: [],
+  }] });
+  expect((await history(await t.login(USERS.hassan))).body).toMatchObject({ total: 0, items: [] });
   expect(lmsRequests).toHaveLength(0);
   expect(await repo.count('enrollment', 'ref1=?', [student.id])).toBe(1);
 
-  const fields = { txnid: link.body.id, key: t.env.EASEBUZZ_KEY!, status: 'success', amount: enrollment.total.toFixed(2) };
-  const hash = await easebuzzResponseHash(fields, t.env.EASEBUZZ_SALT!);
-  const callback = () => t.call('POST', '/webhooks/easebuzz', {
-    raw: new URLSearchParams({ ...fields, hash }).toString(),
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  const whatsapp = `/api/v1/payments/links/${link.body.id}/whatsapp`;
+  expect((await t.call('GET', whatsapp, { token })).body).toEqual({
+    mobile: '+919876543210', templates: [{ id: 'fixture-payment-template', label: 'Payment link' }],
   });
-  expect((await callback()).status).toBe(200);
-  expect((await callback()).status).toBe(200);
-  expect(await doc(t, 'enrollment', enrollment.id)).toMatchObject({ paid: enrollment.total, payStatus: 'Paid' });
+  expect((await t.call('POST', whatsapp, { token, body: { mobile: '+919876543212' } })).status).toBe(409);
+  expect(calls.filter(({ url }) => url.includes('api.gupshup.io'))).toHaveLength(0);
+  expect((await t.call('POST', whatsapp, { token, body: { mobile: '+919876543210' } })).body)
+    .toEqual({ ok: true, messageId: 'fixture-gupshup-payment-id' });
+  const gupshupCalls = calls.filter(({ url }) => url.includes('api.gupshup.io'));
+  expect(gupshupCalls).toHaveLength(1);
+  const submitted = new URLSearchParams(gupshupCalls[0].body);
+  expect(gupshupCalls[0].headers.authorization).toBe('Bearer fixture-payment-app-token');
+  expect(submitted.get('destination')).toBe('919876543210');
+  expect(JSON.parse(submitted.get('template')!)).toEqual({ id: 'fixture-payment-template', params: [redirect.headers.get('Location')] });
+  expect((await history()).body.items[0].sendHistory).toMatchObject([
+    { via: 'WhatsApp', to: '+919876543210', status: 'Accepted by Gupshup' },
+  ]);
+
+  const sandboxTemplateId = '1234567890';
+  t.env.GUPSHUP_PAYMENT_SANDBOX_TEST_TEMPLATE_ID = sandboxTemplateId;
+  expect((await t.call('GET', whatsapp, { token })).body.templates).toContainEqual({
+    id: sandboxTemplateId, label: 'Gupshup test message', testOnly: true,
+  });
+  const sandboxSend = await t.call('POST', whatsapp, {
+    token, body: { mobile: '+919876543210', templateId: sandboxTemplateId },
+  });
+  expect(sandboxSend.body).toEqual({ ok: true, messageId: 'fixture-enterprise-message-id' });
+  const enterpriseCalls = calls.filter(({ url }) => url.includes('mediaapi.smsgupshup.com'));
+  expect(enterpriseCalls).toHaveLength(1);
+  const enterpriseForm = new URLSearchParams(enterpriseCalls[0].body);
+  expect(enterpriseForm.get('send_to')).toBe('919876543210');
+  expect(enterpriseForm.get('whatsAppTemplateId')).toBe(sandboxTemplateId);
+  expect(enterpriseForm.get('isTemplate')).toBe('false');
+  expect(enterpriseCalls[0].body).not.toContain(encodeURIComponent(redirect.headers.get('Location')!));
+
+  await t.sql('UPDATE payment_links SET expires_at=? WHERE id=?', new Date(Date.now() - 3000).toISOString(), link.body.id);
+  expect((await history()).body.items[0].status).toBe('expired');
+  expect((await t.call('GET', `/api/v1/payments/links/${link.body.id}/status`, { token })).body.status).toBe('expired');
+  expect((await openCheckout()).text).toContain('Payment link expired');
+
+  const callback = async (id: string, paid: number) => {
+    const fields = { txnid: id, key: t.env.EASEBUZZ_KEY!, status: 'success', amount: paid.toFixed(2) };
+    const hash = await easebuzzResponseHash(fields, t.env.EASEBUZZ_SALT!);
+    return t.call('POST', '/webhooks/easebuzz', {
+      raw: new URLSearchParams({ ...fields, hash }).toString(),
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    });
+  };
+  expect((await callback(link.body.id, amount)).status).toBe(200);
+  expect((await callback(link.body.id, amount)).status).toBe(200);
+  expect((await history()).body).toMatchObject({ total: 1, items: [{ sandbox: true, status: 'paid', receipt: expect.stringMatching(/^RC-TEST-/) }] });
+  expect(await doc(t, 'enrollment', enrollment.id)).toMatchObject({ paid: amount, payStatus: term === 'PT1' ? 'Paid' : 'Partially paid' });
   expect(await repo.many('payment', 'ref1=?', [enrollment.id])).toEqual([expect.objectContaining({
     enr: enrollment.id, stu: student.id, test: true, rc: expect.stringMatching(/^RC-TEST-/),
     gateway: expect.objectContaining({ provider: 'easebuzz-test' }),
@@ -103,6 +182,33 @@ it.each([
     items: [expect.objectContaining({ track: 'TEST-TRACK', credits: ['TEST-CREDIT'] })],
   })]);
   expect(await doc(t, 'moodle_sync', order.ms)).toMatchObject({ status: 'Success', deliveryMode: 'live', response: { inboxid: 123 } });
+  if (term === 'PT3') {
+    const offline = { id: 'PY-26-0801', enr: enrollment.id, amt: order.sched[1].amt, method: 'Cash' };
+    const recorded = await t.call('PUT', '/api/v1/sync', {
+      token,
+      body: { changes: [{ coll: 'pay', id: offline.id, op: 'upsert', doc: offline }] },
+    });
+    expect(recorded.status, recorded.text).toBe(200);
+    const payment = await doc(t, 'payment', offline.id);
+    expect(payment).toMatchObject({
+      ...offline, test: true, status: 'Recorded', rc: 'RC-TEST-' + offline.id,
+    });
+    expect(payment).not.toHaveProperty('gateway');
+    expect(payment).not.toHaveProperty('erp');
+    expect(await doc(t, 'enrollment', enrollment.id)).toMatchObject({ paid: amount + offline.amt, payStatus: 'Partially paid' });
+    expect(lmsRequests).toHaveLength(1);
+
+    const remaining = order.sched[2].amt;
+    const balance = await startCheckout(remaining);
+    expect(balance.status, balance.text).toBe(201);
+    expect((await callback(balance.body.id, remaining)).status).toBe(200);
+    expect(await doc(t, 'enrollment', enrollment.id)).toMatchObject({ paid: enrollment.total, payStatus: 'Paid' });
+    expect(lmsRequests).toHaveLength(1);
+  }
   expect(await doc(t, 'student', student.id)).toEqual(student);
-  expect(calls.filter(({ url }) => url !== endpoint && !/easebuzz\.in/.test(url))).toEqual([]);
+  const explicitSends = [...gupshupCalls, ...enterpriseCalls];
+  expect(calls.filter((call) => call.url !== endpoint && !/easebuzz\.in/.test(call.url) && !explicitSends.includes(call))).toEqual([]);
+
+  t.env.APP_ENV = 'production';
+  expect((await history()).body).toMatchObject({ total: 0, items: [] });
 });

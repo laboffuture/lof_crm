@@ -18,7 +18,7 @@ import { assertEasebuzzCurrency, easebuzzCreate, easebuzzEnvironment, easebuzzSe
 import { addAudit, addEv, dayKey, fmtDT, money, notify, recordPayment, r2, templateParams } from './core';
 import { ID_FORMAT } from '../lib/indexing';
 
-import { activatePaidLms, checkLmsCreditOverlap, LMS_CONTRACT, lmsPayloadProblems, prepareLmsOrder, validateLmsCodes } from './lms-orders';
+import { activatePaidLms, checkLmsCreditOverlap, LMS_CONTRACT, lmsPayloadProblems, lmsPaymentReady, prepareLmsOrder, validateLmsCodes } from './lms-orders';
 import { isUatEnrollment } from './uat-policy';
 import { sandboxIdentity, sandboxOrder } from './sandbox-checkout';
 
@@ -48,7 +48,7 @@ export async function processSync(env: Env, repo: Repo, syncId: string, options:
   if (!s || !e) return hold('Retry Required', 'Student or enrolment record missing');
   if (e.uatFlow && (!isUatEnrollment(env, e) || lc.mode !== 'live')) return hold('Awaiting Setup', 'Full-flow test delivery requires the supplied UAT LMS endpoint, enabled LMS and sandbox environment.');
   if (op === 'enrol' && e.status === 'Withdrawn') return hold('Closed', 'Not sent – the enrolment was withdrawn');
-  if (op === 'enrol' && e.payStatus !== 'Paid') return hold('Awaiting Payment', 'Not sent – waiting for full payment (guide section 7)');
+  if (op === 'enrol' && !lmsPaymentReady(e)) return hold('Awaiting Payment', 'Waiting for payment of the first scheduled amount');
   // Business orders must reach Moodle in local/UAT environments too. Only explicit
   // Testing Console records and the automated test environment may simulate delivery.
   if (env.APP_ENV !== 'test' && !isTest && lc.mode !== 'live') return hold('Awaiting Setup', 'Not sent – enable LMS, set INTEGRATION_MODE=auto and configure LMS_URL / LMS_TOKEN; business orders cannot be simulated');
@@ -165,6 +165,7 @@ export async function sendComm(env: Env, repo: Repo, commId: string) {
   if (!l) return c;
   const isTest = repo.isTest || !!c.test || !!l.test;
   const tpl = (cfg.comms || []).find((t: any) => t.id === c.tplId) || (cfg.comms || []).find((t: any) => t.n === c.tpl && t.ch === c.ch);
+  if (c.tpl === 'Payment link') c.paymentLinkTo = c.ch === 'WhatsApp' ? l.phone : l.email;
   try {
     if (c.ch === 'WhatsApp') {
       if (cfg.consentReq?.wa && !l.wa) throw new Error('Blocked – no WhatsApp consent');
@@ -181,7 +182,11 @@ export async function sendComm(env: Env, repo: Repo, commId: string) {
           if (!claim.meta.changes) return repo.get<any>('comm', c.id);
         }
         c.waProvider = 'gupshup';
-        r = await sendGupshupTemplate({ env, mode, isTest }, l.phone, gupshupId, c.id);
+        // The template mapped to CRM template T7 has no interactive components.
+        r = await sendGupshupTemplate({ env, mode, isTest }, l.phone, gupshupId, c.id, {
+          approvedBody: tpl.body,
+          interactive: gupshupId !== templateIds.T7,
+        });
       } else if (tpl?.waTemplate) {
         const [branch, programs, cslr] = await Promise.all([repo.get<any>('branch', l.branch), repo.many<any>('program'), l.cslr ? repo.get<any>('staff', l.cslr) : null]);
         const progName = (programs.find((p) => p.id === l.prog) || { name: l.prog }).name;
@@ -317,8 +322,9 @@ export async function calendarForTask(env: Env, repo: Repo, taskId: string) {
 }
 
 // ---------------- Payment links ----------------
-/** Links staff share are valid for this long; reminder links stay open until the next reminder replaces them. */
+/** Live links staff share are valid for this long; reminder links stay open until the next reminder replaces them. */
 export const LINK_HOURS = 24;
+const EASEBUZZ_SANDBOX_CHECKOUT_MINUTES = 15;
 /** The address parents get: the CRM's own page, which shows "already paid" / "expired" or forwards to the gateway. */
 export const payLinkUrl = (env: Env, id: string) => `${env.APP_BASE_URL.replace(/\/+$/, '')}/webhooks/pay/l/${id}`;
 /** True when a link that is still open has run past its validity. */
@@ -360,9 +366,9 @@ export async function createPaymentLink(env: Env, repo: Repo, enrId: string, amo
   }
   if (sandbox && (e.sandboxSource || e.uatFlow)) {
     const open = await repo.db.prepare(
-      "SELECT id,url,provider_ref,expires_at FROM payment_links WHERE enrollment_id=? AND provider='easebuzz-test' AND status='created' AND (expires_at IS NULL OR expires_at>=?) AND amount=? AND created_at>? ORDER BY created_at DESC LIMIT 1",
-    ).bind(e.id, nowIso(), amt, new Date(Date.now() - 10 * 60_000).toISOString()).first<{ id: string; url: string; provider_ref: string; expires_at: string | null }>();
-    if (open) return { id: open.id, provider, mode, sandbox, url: open.url, providerRef: open.provider_ref, amount: amt, currency: e.cur, enrollmentId: e.id, expiresAt: open.expires_at };
+      "SELECT id,provider_ref,expires_at FROM payment_links WHERE enrollment_id=? AND provider='easebuzz-test' AND status='created' AND (expires_at IS NULL OR expires_at>=?) AND amount=? AND COALESCE(kind,'collect')=? ORDER BY created_at DESC LIMIT 1",
+    ).bind(e.id, nowIso(), amt, opts.kind || 'collect').first<{ id: string; provider_ref: string; expires_at: string | null }>();
+    if (open) return { id: open.id, provider, mode, sandbox, url: payLinkUrl(env, open.id), providerRef: open.provider_ref, amount: amt, currency: e.cur, enrollmentId: e.id, expiresAt: open.expires_at };
   }
   const program = await repo.get<any>('program', e.prog);
   return makeLink(env, paymentRepo, {
@@ -388,8 +394,8 @@ async function makeLink(env: Env, repo: Repo, a: {
   const rand = [...crypto.getRandomValues(new Uint8Array(10))].map((x) => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[x % 31]).join('');
   const linkId = (a.sandbox ? 'TST-PL-' : 'PL-') + rand;
   const base = env.APP_BASE_URL.replace(/\/+$/, '');
-  // Reminder links have no time limit (the next reminder replaces them); everything else works for 24 hours
-  const expiresAt = a.kind === 'reminder' ? null : new Date(Date.now() + LINK_HOURS * 36e5).toISOString();
+  const validityMinutes = a.sandbox ? EASEBUZZ_SANDBOX_CHECKOUT_MINUTES : LINK_HOURS * 60;
+  const expiresAt = a.kind === 'reminder' ? null : new Date(Date.now() + validityMinutes * 60_000).toISOString();
   const input: LinkInput = {
     linkId, amount: a.amount, currency: a.currency, description: a.description, customer: a.customer,
     returnUrl: `${base}/webhooks/pay/return?link=${linkId}`, callbackUrl: `${base}/webhooks/${provider}`,
@@ -400,7 +406,7 @@ async function makeLink(env: Env, repo: Repo, a: {
   await env.DB.prepare('INSERT INTO payment_links (id,provider,provider_ref,enrollment_id,amount,currency,url,status,created_by,is_test,opp_id,draft,draft_by,expires_at,kind,created_by_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
     .bind(linkId, savedProvider, r.providerRef, a.enrollmentId, a.amount, a.currency, r.url, 'created', a.createdBy, a.sandbox ? 1 : 0, a.oppId ?? null, a.draft ?? null, a.draftBy ?? null, expiresAt, a.kind, a.createdById ?? null).run();
   await addAudit(repo, 'Payment link created', linkId, `${money(a.amount, a.currency)} via ${provider} for ${a.oppId || a.enrollmentId}`, a.createdBy);
-  return { id: linkId, provider, mode, sandbox: a.sandbox, url: a.sandbox ? r.url : payLinkUrl(env, linkId), providerRef: r.providerRef, amount: a.amount, currency: a.currency, enrollmentId: a.enrollmentId, expiresAt };
+  return { id: linkId, provider, mode, sandbox: a.sandbox, url: payLinkUrl(env, linkId), providerRef: r.providerRef, amount: a.amount, currency: a.currency, enrollmentId: a.enrollmentId, expiresAt };
 }
 
 /**
@@ -419,15 +425,22 @@ export async function reminderLink(env: Env, repo: Repo, enrId: string, amount: 
   }
   // the reminder e-mail is what sends this link
   const e = await repo.get<any>('enrollment', enrId);
-  const to = ((e ? (await repo.get<any>('student', e.stu))?.parents : null) || [])[0]?.email || '';
-  await markLinkSent(env, link.id, { by: 'Payment reminder', via: 'Email', to });
+  const parent = ((e ? (await repo.get<any>('student', e.stu))?.parents : null) || [])[0];
+  await markLinkSent(env, link.id, { by: 'Payment reminder', via: 'Email', to: parent?.email, recipient: parent?.name });
   return link;
 }
 
 /** Remembers who sent a link to the parent, how and when (Payments → Payment links). */
-export async function markLinkSent(env: Env, linkId: string, s: { by: string; byId?: string; via: string; to?: string }) {
-  await env.DB.prepare('UPDATE payment_links SET sent_by=?, sent_by_id=?, sent_via=?, sent_to=?, sent_at=?, sends=COALESCE(sends,0)+1 WHERE id=?')
-    .bind(s.by, s.byId ?? null, s.via, s.to || null, nowIso(), linkId).run();
+export async function markLinkSent(env: Env, linkId: string, s: {
+  by: string; byId?: string; via: string; to?: string; recipient?: string; commId?: string; status?: string;
+}) {
+  const at = nowIso();
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO payment_link_sends (link_id, sent_by, sent_by_id, sent_via, sent_to, recipient, sent_at, comm_id, status) VALUES (?,?,?,?,?,?,?,?,?)')
+      .bind(linkId, s.by, s.byId ?? null, s.via, s.to || null, s.recipient || null, at, s.commId ?? null, s.status ?? null),
+    env.DB.prepare('UPDATE payment_links SET sent_by=?, sent_by_id=?, sent_via=?, sent_to=?, sent_at=?, sends=COALESCE(sends,0)+1 WHERE id=?')
+      .bind(s.by, s.byId ?? null, s.via, s.to || null, at, linkId),
+  ]);
 }
 
 // ---------------- Payment links shared from an opportunity ----------------

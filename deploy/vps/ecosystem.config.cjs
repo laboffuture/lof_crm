@@ -7,14 +7,18 @@ const appDir = path.resolve(__dirname, '..', '..');
 const stateDir = process.env.LOF_STATE_DIR || '/var/lib/lof-crm/state';
 const envFile = process.env.LOF_ENV_FILE || '/etc/lof-crm/env';
 const port = process.env.LOF_PORT || '8787';
+const name = process.env.LOF_NAME || 'lof-crm';
+const uatArgs = name === 'lof-crm-uat'
+  ? ['--var', 'APP_ENV:staging', '--var', 'ALLOW_IMPERSONATION:false']
+  : [];
 
 module.exports = {
   apps: [{
-    name: process.env.LOF_NAME || 'lof-crm', // lof-crm-uat for the UAT copy (deploy/vps/uat-setup.sh)
+    name,
     cwd: appDir,
     script: path.join(appDir, 'node_modules/wrangler/bin/wrangler.js'),
     args: ['dev', '--ip', '127.0.0.1', '--port', port, '--env-file', envFile, '--persist-to', stateDir,
-      '--show-interactive-dev-session=false', '--log-level', 'info'],
+      '--show-interactive-dev-session=false', '--log-level', 'info', ...uatArgs],
     interpreter: 'node',
     env: { WRANGLER_SEND_METRICS: 'false', CI: '1' },
     autorestart: true,

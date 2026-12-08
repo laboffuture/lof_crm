@@ -1,42 +1,21 @@
 /* Hosted payment links and printable receipts. */
 // Payments: hosted payment links + printable receipts
-var _payCollect = PAGES.payCollect;
 var creatingPaymentLink = false;
-PAGES.payCollect = function (rt) {
-  var h = _payCollect(rt);
-  h = h.replace(/<div class="banner">[\s\S]*?<\/div>/, ''); // no info banner on Collect payment
-  if (S.payPick) {
-    const sandboxOnly = usesUatSandboxCheckout(enrById(S.payPick));
-    h = h.replace(
-      '<button class="btn primary" type="submit">Record payment (simulated)</button>',
-      (sandboxOnly ? '' : '<button class="btn primary" type="submit">Record payment</button>') +
-        '<button class="btn' + (sandboxOnly ? ' primary' : '') + '" type="button" data-act="payLink" data-id="' +
-        esc(S.payPick) +
-        '"' +
-        (creatingPaymentLink ? ' disabled aria-busy="true"' : '') +
-        '>' +
-        ic('link') +
-        ' ' +
-        (creatingPaymentLink ? 'Creating link…' : sandboxOnly ? 'Create sandbox payment link' : 'Send payment link') +
-        '</button>',
-    );
-  }
-  return h.replace('Recorded (simulated)', 'Recorded');
-};
 ACT.payLink = function (d) {
   if (creatingPaymentLink) return;
-  var amt = document.querySelector('#payf [name=amt]');
-  var button = document.querySelector('#payf [data-act=payLink]');
-  if (!button) return;
+  const form = document.getElementById('payf');
+  const button = form?.querySelector('[data-act="payLink"]');
+  if (!button || !payAmountIsValid(form, +form.elements.amt.value, paymentEnrolment(enrById(d.id)))) return;
   var user = S.user;
   var label = button.innerHTML;
   creatingPaymentLink = true;
   button.disabled = true;
   button.setAttribute('aria-busy', 'true');
   button.textContent = 'Creating link…';
-  req('POST', '/payments/links', { enrollmentId: d.id, amount: amt ? +amt.value : undefined })
+  req('POST', '/payments/links', { enrollmentId: d.id, amount: +form.elements.amt.value })
     .then(function (r) {
       if (S?.user !== user) return;
+      invalidatePaymentLinks();
       openModal('plink', { link: r });
       tracePaymentLink(d.id, r);
     })
@@ -45,11 +24,9 @@ ACT.payLink = function (d) {
     })
     .finally(function () {
       creatingPaymentLink = false;
-      var displayed = document.querySelector('#payf [data-act=payLink]');
-      if (!displayed) return;
-      displayed.disabled = false;
-      displayed.removeAttribute('aria-busy');
-      displayed.innerHTML = label;
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+      button.innerHTML = label;
     });
 };
 
@@ -79,8 +56,9 @@ async function tracePaymentLink(orderReference, link) {
 
 function paymentLinkProgress(link) {
   const receipt = paymentRecordsForView().find((payment) => payment.gateway?.link === link.id);
-  if (!receipt) return 'Awaiting payment confirmation';
-  return 'Payment confirmed · ' + money(receipt.amt, receipt.cur) + ' · Receipt ' + receipt.rc;
+  if (receipt) return 'Payment confirmed · ' + money(receipt.amt, receipt.cur) + ' · Receipt ' + receipt.rc;
+  if (link.expiresAt && Date.parse(link.expiresAt) < Date.now()) return 'Payment link expired';
+  return 'Awaiting payment confirmation';
 }
 
 function refreshPaymentLinkProgress() {
@@ -92,20 +70,19 @@ function refreshPaymentLinkProgress() {
 }
 
 MODALS.plink = function (m) {
-  var l = m.link;
+  const l = m.link;
   return {
     title: l.sandbox ? 'Sandbox payment link' : 'Payment link',
     size: 'sm2',
     body:
       '<p class="sm">' +
       money(l.amount, l.currency) +
-      ' via <b>' +
-      esc(INTEG_LABEL[l.provider] || l.provider) +
-      '</b>. ' +
+      (l.provider ? ' via <b>' + esc(INTEG_LABEL[l.provider] || l.provider) + '</b>' : '') +
+      '. ' +
       (l.opp
         ? 'The student is enrolled when the payment is confirmed.'
         : 'The payment is recorded automatically after confirmation.') +
-      (l.expiresAt ? ' The link is valid for 24 hours.' : '') +
+      (l.expiresAt ? ' Valid until ' + esc(fDT(l.expiresAt)) + '.' : '') +
       '</p><p class="sm" role="status" data-payment-link-progress>' +
       esc(paymentLinkProgress(l)) +
       '</p><div class="f"><label for="plurl">Link</label><input id="plurl" readonly value="' +
@@ -116,27 +93,22 @@ MODALS.plink = function (m) {
       esc(l.url) +
       '">Copy link</button><a class="btn primary" href="' +
       esc(l.url) +
-      '" target="_blank" rel="noopener noreferrer">Open checkout</a>' +
-      (l.sandbox
-        ? ''
-        : '<button class="btn" data-act="plSend" data-id="' +
-          esc(l.id) +
-          '" data-ch="Email">Send by e-mail</button><button class="btn primary" data-act="plSend" data-id="' +
-          esc(l.id) +
-          '" data-ch="WhatsApp">Send on WhatsApp</button>'),
+      '" target="_blank" rel="noopener noreferrer">Open checkout</a>',
   };
 };
-ACT.plSend = function (d) {
-  req('POST', '/payments/links/' + encodeURIComponent(d.id) + '/send', { channel: d.ch })
-    .then(function () {
-      closeModal();
-      toast('Payment link sent by ' + d.ch, 'ok');
-      if (S?.route?.page === 'payLinks') loadPL();
-    })
-    .catch(function (e) {
-      toast(e.message, 'err');
-    });
+ACT.plOpen = function (d) {
+  const links = d.opp ? S.oppLinks?.[d.opp] : paymentLinkList().data?.items;
+  const link = links?.find((item) => item.id === d.id);
+  if (link?.status !== 'created') return;
+  openModal('plink', {
+    link: {
+      ...link,
+      opp: d.opp || (link.kind === 'opp' && !link.enrollment ? link.opp : null),
+      expiresAt: link.expiresAt || link.expires_at,
+    },
+  });
 };
+
 ACT.genReceipt = function (d) {
   var w = window.open('', '_blank');
   fetch(API + '/payments/' + encodeURIComponent(d.id) + '/receipt', { credentials: 'same-origin' })
