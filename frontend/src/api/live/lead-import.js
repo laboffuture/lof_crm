@@ -55,6 +55,7 @@ var IMP_COLS = [
   ['notes', 'Notes', ['notes', 'remarks', 'comments', 'note']],
   ['wa', 'WhatsApp consent', ['whatsappconsent', 'waconsent', 'whatsappoptin']],
   ['em', 'E-mail consent', ['emailconsent', 'emailoptin']],
+  ['ph', 'Phone call consent', ['phonecallconsent', 'callconsent', 'phoneconsent', 'calloptin']],
 ];
 var hdrKey = function (h) {
   return String(h == null ? '' : h)

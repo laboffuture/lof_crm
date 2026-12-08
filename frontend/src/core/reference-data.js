@@ -34,6 +34,10 @@ const PROG = [
   ['IOT', 'IoT', 'STEM', 2300, 'Connected Things', 'Smart Home Lab'],
   ['3DP', '3D Designing & Printing', 'Design', 2000, '3D Design Basics', 'Print & Prototype'],
 ];
+// Phone-call consent: blocked only when withdrawn (leads from before it existed have none recorded) and the rule is on
+const callBlocked = (l) => ((S.cfg && S.cfg.consentReq) || {}).ph !== false && l && l.ph === false;
+const phConsent = (l) => (l.ph === false ? 'Not granted' : l.ph ? 'Granted' : 'Not recorded');
+window.callBlocked = callBlocked;
 const PNAME = (id) => (id ? (S.programs.find((p) => p.id === id) || { name: id }).name : '—');
 const SRC_LIST = ['Website', 'Facebook', 'Instagram', 'WhatsApp', 'Walk-in', 'Telephony', 'Referral'];
 // Leads created in person need no first-call SLA ('Manual' is the old name of 'Walk-in').

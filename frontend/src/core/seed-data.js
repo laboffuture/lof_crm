@@ -454,7 +454,7 @@ function seed() {
         branch: 'All',
       },
     ],
-    consentReq: { wa: true, email: true },
+    consentReq: { wa: true, email: true, ph: true },
     integ: {
       web: { on: true, note: 'Website form capture endpoint' },
       meta: { on: true, note: 'Meta Lead Ads webhook' },

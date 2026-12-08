@@ -4,6 +4,16 @@ var _callLog = MODALS.callLog;
 MODALS.callLog = function (m) {
   var x = _callLog(m);
   var live = modeOf('exotel') === 'live';
+  var lead = leadById(m.id);
+  if (lead && window.callBlocked(lead)) {
+    x.body = x.body.replace(
+      /<div class="banner">[\s\S]*?<\/div>/,
+      '<div class="banner" style="background:var(--crit-bg);color:var(--crit)">' +
+        ic('phone') +
+        '<span>No phone call consent recorded for this parent – calling is blocked. You can still log a call the parent made to you; record consent on the lead (Documents & Consents tab) to call.</span></div>',
+    );
+    return x;
+  }
   x.body = x.body.replace(
     /<div class="banner">[\s\S]*?<\/div>/,
     '<div class="banner" style="justify-content:space-between">' +
