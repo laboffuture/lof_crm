@@ -175,6 +175,8 @@ export async function createLead(repo: Repo, input: NewLeadInput, by = 'System',
   allowUnrouted?: boolean;
   /** bulk import: the lead may come without a programme (routed by branch only) */
   allowNoProg?: boolean;
+  /** bulk import: keep the category from the sheet (New, Hot, Warm, Cold or Lost Lead) instead of New */
+  keepCat?: boolean;
   webhookEvent?: { provider: string; id: string };
 } = {}) {
   const cfg = await repo.setting<any>('cfg');
@@ -202,6 +204,11 @@ export async function createLead(repo: Repo, input: NewLeadInput, by = 'System',
     events: [], assign: [], avail: null, custom: {}, external: input.external || undefined, test: repo.isTest || undefined,
   };
   l.events.push({ at: l.enq, type: 'sys', text: `Lead created from ${l.src}${l.camp && l.camp !== '—' ? ' · ' + l.camp : ''}`, by });
+  if (opts.keepCat && input.cat && input.cat !== 'New') {
+    l.cat = input.cat;
+    if (l.cat === 'Lost Lead') Object.assign(l, { status: 'Lost', lostReason: 'Imported as lost lead' });
+    l.events.push({ at: now, type: 'sys', text: `Category ${l.cat} taken from the imported sheet`, by });
+  }
 
   if (!l.prog && !pendingRouting) l.events.push({ at: now, type: 'warn', text: 'No programme yet – choose one (Edit lead) before converting', by: 'System' });
   const dups = await findDup(repo, l.phone, l.email);
@@ -245,7 +252,7 @@ export async function createLead(repo: Repo, input: NewLeadInput, by = 'System',
     }
   }
   if (l.cslr) {
-    if (needsFirstCall(l)) {
+    if (needsFirstCall(l) && l.status === 'Open') {
       const tid = await repo.newId('task');
       statements.push(await repo.createStmt('task', { id: tid, lead: id, cslr: l.cslr, due: new Date(Date.now() + cfg.sla.mins * 6e4).toISOString(), type: 'First call', status: 'Pending', remarks: 'First-call SLA task', outcome: '', next: '', test: repo.isTest || undefined }, l.branch));
     }

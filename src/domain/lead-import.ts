@@ -6,6 +6,10 @@ import { normPhone } from '../lib/indexing';
 import { addAudit, createLead, findDup, notify } from './core';
 
 export const IMPORT_MAX = 2000;
+/** Categories a sheet may set (lower case, single spaces) */
+const IMPORT_CATS: Record<string, string> = {
+  new: 'New', hot: 'Hot', warm: 'Warm', cold: 'Cold', 'lost lead': 'Lost Lead', lost: 'Lost Lead', 'not interested': 'Lost Lead',
+};
 
 export interface ImportOptions {
   defaults?: { branch?: string; prog?: string; src?: string; cat?: string };
@@ -16,7 +20,7 @@ export interface ImportOptions {
   dryRun?: boolean;
 }
 export interface ImportResult {
-  row: number; student: string; parent: string; phone: string; branch: string; prog: string;
+  row: number; student: string; parent: string; phone: string; branch: string; prog: string; cat?: string;
   status: 'ready' | 'duplicate' | 'error' | 'created';
   message: string; id?: string;
 }
@@ -126,7 +130,10 @@ export async function importLeads(repo: Repo, user: User, rows: any[], o: Import
     if (progIn && !pg) errs.push(`Programme "${txt(progIn)}" not found`);
     else if (pg && br && !(br.programs || []).includes(pg.id)) errs.push(`${pg.name} is not offered at ${br.name}`);
 
-    // every imported lead starts as New (a Category column in the sheet is ignored)
+    // Category comes from the sheet (empty = New); Not Interested is the old name of Lost Lead
+    const catIn = txt(r.cat, 40);
+    const cat = catIn ? IMPORT_CATS[catIn.toLowerCase().replace(/[\s_-]+/g, ' ')] : 'New';
+    if (!cat) errs.push(`Category "${catIn}" is not valid (use New, Hot, Warm, Cold or Lost Lead)`);
     const srcIn = txt(r.src || D.src || 'Walk-in', 60);
     const src = sources.find((s) => s.toLowerCase() === srcIn.toLowerCase());
     if (!src) errs.push(`Source "${srcIn}" is not an enabled lead source (${sources.join(', ')})`);
@@ -162,11 +169,11 @@ export async function importLeads(repo: Repo, user: User, rows: any[], o: Import
     if (email && seenEmail.has(email)) errs.push(`Same e-mail as row ${seenEmail.get(email)}`);
     else if (email) seenEmail.set(email, row);
 
-    const base = { row, student, parent, phone, branch: br?.name || txt(r.branch || D.branch), prog: pg?.name || txt(progIn) || '—' };
+    const base = { row, student, parent, phone, branch: br?.name || txt(r.branch || D.branch), prog: pg?.name || txt(progIn) || '—', cat: cat || catIn };
     if (errs.length) { results.push({ ...base, status: 'error', message: errs.join('; ') }); continue; }
     const dups = await findDup(repo, phone, email);
     const input = {
-      student, parent, phone, email, branch: br.id, prog: pg?.id || '', src, dob, age, cslr, enq,
+      student, parent, phone, email, branch: br.id, prog: pg?.id || '', src, dob, age, cslr, enq, cat,
       school: txt(r.school, 160), grade: txt(r.grade, 40), curr: txt(r.curr, 60), camp: txt(r.camp, 120) || 'Bulk import',
       notes: txt(r.notes, 2000), wa: !!wa, em: !!em,
     };
@@ -192,7 +199,7 @@ export async function importLeads(repo: Repo, user: User, rows: any[], o: Import
     if (!(res.status === 'ready' || (res.status === 'duplicate' && o.allowDuplicates))) continue;
     const input = inputs.get(res.row);
     try {
-      const made = await createLead(repo, input, `${user.name} (bulk import)`, { quiet: true, noAutoMessages: !o.sendMessages, allowNoProg: true });
+      const made = await createLead(repo, input, `${user.name} (bulk import)`, { quiet: true, noAutoMessages: !o.sendMessages, allowNoProg: true, keepCat: true });
       queuedComms.push(...made.queuedComms);
       Object.assign(res, { status: 'created', id: made.lead.id, message: `Created ${made.lead.id}${made.lead.cslr ? '' : ' – unassigned'}` });
       perBranch.set(input.branch, (perBranch.get(input.branch) || 0) + 1);
