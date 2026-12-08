@@ -909,7 +909,7 @@ api.post('/payments/links/:id/send', async (c) => {
       via: channel,
      
     to: channel === 'WhatsApp' ? parent.mobile : parent.email,
-   , recipient: parent.name, status: r.status,
+    recipient: parent.name, status: r.status,
   });
   return c.json({ ok: r.ok, status: r.status }, r.ok ? 200 : 502);
 });
