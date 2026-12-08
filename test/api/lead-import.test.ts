@@ -1,13 +1,13 @@
 // Bulk lead import (Leads → Import leads): check every row first, then create them with the normal lead logic.
 import { describe, it, expect, beforeEach } from 'vitest';
 import { setup, USERS, doc, type TestCtx } from '../helpers/app';
-import { parseDay } from '../../src/domain/lead-import';
+import { parseDay, parseReceived } from '../../src/domain/lead-import';
 
 let t: TestCtx;
 beforeEach(async () => { t = await setup(); });
 const imp = async (body: any, email = USERS.hassan) => t.call('POST', '/api/v1/leads/import', { token: await t.login(email), body });
 const rows = (n: number) => Array.from({ length: n }, (_, i) => ({
-  row: i + 2, student: `Import Kid ${i + 1}`, parent: `Import Parent ${i + 1}`, phone: `+971 55 ${String(700000 + i).padStart(7, '0')}`,
+  row: i + 2, enq: '20/11/2026 19:09:12', student: `Import Kid ${i + 1}`, parent: `Import Parent ${i + 1}`, phone: `+971 55 ${String(700000 + i).padStart(7, '0')}`,
   email: `import${i + 1}@example.com`, branch: 'Al Karama', prog: 'Robotics', dob: '31/05/2014',
 }));
 const leadsNamed = async (prefix: string) => (await t.sql<any>("SELECT data FROM docs WHERE type='lead' AND json_extract(data,'$.student') LIKE ?", prefix + '%')).map((x) => JSON.parse(x.data));
@@ -25,6 +25,7 @@ describe('bulk lead import', () => {
     const made = await leadsNamed('Import Kid');
     expect(made).toHaveLength(100);
     const one = made.find((l) => l.student === 'Import Kid 1');
+    expect(one.enq).toBe('2026-11-20T15:09:12.000Z'); // Received on, Dubai time
     expect(one).toMatchObject({ branch: 'KRM', prog: 'ROB', status: 'Open', stage: 'New Lead', src: 'Walk-in', cat: 'New', dob: '2014-05-31', camp: 'Bulk import' });
     expect(go.body.results[0]).toMatchObject({ status: 'created', id: one.id });
     // no automatic welcome messages unless chosen; one summary notification instead of 100
@@ -39,13 +40,13 @@ describe('bulk lead import', () => {
     const r = await imp({
       dryRun: false, defaults: { branch: 'KRM', prog: 'ROB', src: 'Website', cat: 'Hot' },
       rows: [
-        { row: 2, student: 'Good One', parent: 'P One', phone: '+971 55 1110001' },
-        { row: 3, student: '', parent: 'P Two', phone: '+971 55 1110002' },
-        { row: 4, student: 'Bad Phone', parent: 'P Three', phone: 'call me' },
-        { row: 5, student: 'Bad Branch', parent: 'P Four', phone: '+971 55 1110004', branch: 'Mars' },
-        { row: 6, student: 'Twin', parent: 'P Five', phone: '+971 55 1110001' },
-        { row: 7, student: 'Bad Date', parent: 'P Six', phone: '+971 55 1110007', dob: '31/02/2014' },
-        { row: 8, student: 'Wrong Course', parent: 'P Seven', phone: '+971 55 1110008', prog: 'Underwater Basket Weaving' },
+        { enq: '20/11/2026 19:14:32', row: 2, student: 'Good One', parent: 'P One', phone: '+971 55 1110001' },
+        { enq: '20/11/2026 19:14:32', row: 3, student: '', parent: 'P Two', phone: '+971 55 1110002' },
+        { enq: '20/11/2026 19:14:32', row: 4, student: 'Bad Phone', parent: 'P Three', phone: 'call me' },
+        { enq: '20/11/2026 19:14:32', row: 5, student: 'Bad Branch', parent: 'P Four', phone: '+971 55 1110004', branch: 'Mars' },
+        { enq: '20/11/2026 19:14:32', row: 6, student: 'Twin', parent: 'P Five', phone: '+971 55 1110001' },
+        { enq: '20/11/2026 19:14:32', row: 7, student: 'Bad Date', parent: 'P Six', phone: '+971 55 1110007', dob: '31/02/2014' },
+        { enq: '20/11/2026 19:14:32', row: 8, student: 'Wrong Course', parent: 'P Seven', phone: '+971 55 1110008', prog: 'Underwater Basket Weaving' },
       ],
     });
     const by = Object.fromEntries(r.body.results.map((x: any) => [x.row, x]));
@@ -62,7 +63,7 @@ describe('bulk lead import', () => {
 
   it('skips families already in the CRM unless asked to import them anyway', async () => {
     const existing = await doc(t, 'lead', 'LD-26-1001');
-    const row = { row: 2, student: 'Again', parent: 'Same Family', phone: existing.phone, branch: existing.branch, prog: existing.prog };
+    const row = { row: 2, enq: '20/11/2026 19:09:12', student: 'Again', parent: 'Same Family', phone: existing.phone, branch: existing.branch, prog: existing.prog };
     const a = await imp({ rows: [row], dryRun: false });
     expect(a.body.results[0].status).toBe('duplicate');
     expect(await leadsNamed('Again')).toHaveLength(0);
@@ -76,6 +77,34 @@ describe('bulk lead import', () => {
     expect(other.body.results[0].message).toMatch(/no access/);
     expect((await imp({ rows: rows(501) })).status).toBe(413);
     expect((await imp({ rows: [] })).status).toBe(400);
+  });
+
+  it('needs a valid, past Received on date and time on every row', async () => {
+    const base = { student: 'When Kid', parent: 'When Parent', branch: 'KRM', prog: 'ROB' };
+    const r = await imp({
+      dryRun: false,
+      rows: [
+        { ...base, row: 2, phone: '+971 55 1120001' },
+        { ...base, row: 3, phone: '+971 55 1120002', enq: '31/11/2026 10:00:00' },
+        { ...base, row: 4, phone: '+971 55 1120003', enq: 'yesterday' },
+        { ...base, row: 5, phone: '+971 55 1120004', enq: '01/01/2099 10:00:00' },
+      ],
+    });
+    const by = Object.fromEntries(r.body.results.map((x: any) => [x.row, x]));
+    expect(by[2].message).toMatch(/Received on is missing/);
+    expect(by[3].message).toMatch(/not a date and time/);
+    expect(by[4].message).toMatch(/not a date and time/);
+    expect(by[5].message).toMatch(/future/);
+    expect(await leadsNamed('When Kid')).toHaveLength(0);
+  });
+
+  it('reads Received on in the branch time zone', () => {
+    expect(parseReceived('20/11/2026 19:09:12')).toBe('2026-11-20T15:09:12.000Z');
+    expect(parseReceived('20/11/2026 19:14')).toBe('2026-11-20T15:14:00.000Z');
+    expect(parseReceived('2026-11-20 19:09:12')).toBe('2026-11-20T15:09:12.000Z');
+    expect(parseReceived('20/11/2026 19:09:12', 'INR')).toBe('2026-11-20T13:39:12.000Z');
+    expect(parseReceived('20/11/2026')).toBeNull();
+    expect(parseReceived('20/11/2026 25:00:00')).toBeNull();
   });
 
   it('reads the usual date formats', () => {

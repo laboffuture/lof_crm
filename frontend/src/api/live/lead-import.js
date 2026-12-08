@@ -2,6 +2,12 @@
 // Excel (.xlsx) or CSV, one lead per row. The file is read here (no library: .xlsx is a zip of XML), every row is
 // checked on the server first, and only then created – with the normal routing, duplicate check and first-call task.
 var IMP_COLS = [
+  // first column, mandatory: when the enquiry came in, e.g. 20/11/2026 19:09:12
+  [
+    'enq',
+    'Received on *',
+    ['receivedon', 'received', 'receiveddate', 'receivedat', 'receiveddatetime', 'enquirydate', 'enquiredon', 'datetime'],
+  ],
   ['student', 'Student name *', ['studentname', 'student', 'childname', 'child', 'name', 'studentfullname']],
   [
     'parent',
@@ -227,7 +233,7 @@ function sheetToLeads(rows) {
     if (col && map[col[0]] === undefined) map[col[0]] = i;
     else unknown.push(rows[0].cells[i]);
   });
-  var missing = ['student', 'parent', 'phone'].filter(function (k) {
+  var missing = ['enq', 'student', 'parent', 'phone'].filter(function (k) {
     return map[k] === undefined;
   });
   if (missing.length)
@@ -250,6 +256,16 @@ function sheetToLeads(rows) {
     });
     if (/^\d{4,6}(\.\d+)?$/.test(o.dob || ''))
       o.dob = new Date(Date.UTC(1899, 11, 30) + Math.floor(+o.dob) * 864e5).toISOString().slice(0, 10);
+    // an Excel date-time cell arrives as a number (days since 1899-12-30, the fraction is the time of day)
+    if (/^\d{4,6}(\.\d+)?$/.test(o.enq || '')) {
+      var t = new Date(Date.UTC(1899, 11, 30) + Math.round(+o.enq * 864e5 / 1000) * 1000),
+        p2 = function (n) {
+          return String(n).padStart(2, '0');
+        };
+      o.enq =
+        p2(t.getUTCDate()) + '/' + p2(t.getUTCMonth() + 1) + '/' + t.getUTCFullYear() + ' ' +
+        p2(t.getUTCHours()) + ':' + p2(t.getUTCMinutes()) + ':' + p2(t.getUTCSeconds());
+    }
     return o;
   });
   return { leads: leads, unknown: unknown };
@@ -400,7 +416,12 @@ window.lofLeadTemplate = function () {
   var notes = [
     ['How to fill in the Leads sheet'],
     ['One lead per row. Keep the first row (column names) as it is.'],
-    ['Required: Student name, Parent name, Mobile (with country code, e.g. +971 50 123 4567).'],
+    [
+      'Required: Received on, Student name, Parent name, Mobile (with country code, e.g. +971 50 123 4567).',
+    ],
+    [
+      'Received on (first column): the date and time the enquiry came in, as 20/11/2026 19:09:12 – UAE time for UAE branches, India time for India branches.',
+    ],
     ['Branch, Programme, Source and Category can be left empty – the values chosen in the import window are used.'],
     ['Date of birth as 31/05/2014. Consent columns: Yes or No (empty = Yes).'],
     [

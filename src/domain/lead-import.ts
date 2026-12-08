@@ -41,6 +41,24 @@ export function parseDay(v: unknown): string | null {
   if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
   return dt.toISOString().slice(0, 10);
 }
+/**
+ * "Received on" – when the enquiry came in: 20/11/2026 19:09:12 (also 20-11-2026 19:09, 2026-11-20 19:09:12).
+ * The time is the branch's local time: India for INR branches, UAE for the others. Returns an ISO instant or null.
+ */
+export function parseReceived(v: unknown, cur?: string): string | null {
+  const s = txt(v, 40);
+  let m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})[ T]+(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  let y: number, mo: number, d: number;
+  if (m) { d = +m[1]; mo = +m[2]; y = +m[3]; }
+  else if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T]+(\d{1,2}):(\d{2})(?::(\d{2}))?$/))) { y = +m[1]; mo = +m[2]; d = +m[3]; }
+  else return null;
+  const h = +m[4], mi = +m[5], se = +(m[6] || 0);
+  if (h > 23 || mi > 59 || se > 59) return null;
+  const wall = new Date(Date.UTC(y, mo - 1, d, h, mi, se));
+  if (wall.getUTCFullYear() !== y || wall.getUTCMonth() !== mo - 1 || wall.getUTCDate() !== d) return null;
+  const offsetMin = cur === 'INR' ? 330 : 240;
+  return new Date(wall.getTime() - offsetMin * 6e4).toISOString();
+}
 const ageOn = (dob: string) => {
   const t = new Date(), b = new Date(dob + 'T00:00:00Z');
   let a = t.getUTCFullYear() - b.getUTCFullYear();
@@ -73,7 +91,16 @@ export async function importLeads(repo: Repo, user: User, rows: any[], o: Import
 
     const br = pick(branches.filter((b) => !b.archived), r.branch || D.branch, ['id', 'name', 'code']);
     if (!br) errs.push(r.branch ? `Branch "${txt(r.branch)}" not found` : 'Branch is missing');
-    else if (!user.scope.includes(br.id)) errs.push(`You have no access to ${br.name}`);
+    // Received on (date and time the enquiry came in) is mandatory
+    let enq = '';
+    if (!txt(r.enq)) errs.push('Received on is missing (date and time, e.g. 20/11/2026 19:09:12)');
+    else {
+      const at = parseReceived(r.enq, br?.cur);
+      if (!at) errs.push(`Received on "${txt(r.enq)}" is not a date and time (use 20/11/2026 19:09:12)`);
+      else if (Date.parse(at) > Date.now() + 5 * 6e4) errs.push(`Received on "${txt(r.enq)}" is in the future`);
+      else enq = at;
+    }
+    if (br && !user.scope.includes(br.id)) errs.push(`You have no access to ${br.name}`);
     const pg = pick(programs.filter((p) => p.active !== false), r.prog || D.prog, ['id', 'name']);
     if (!pg) errs.push(r.prog ? `Programme "${txt(r.prog)}" not found` : 'Programme is missing');
     else if (br && !(br.programs || []).includes(pg.id)) errs.push(`${pg.name} is not offered at ${br.name}`);
@@ -118,7 +145,7 @@ export async function importLeads(repo: Repo, user: User, rows: any[], o: Import
     if (errs.length) { results.push({ ...base, status: 'error', message: errs.join('; ') }); continue; }
     const dups = await findDup(repo, phone, email);
     const input = {
-      student, parent, phone, email, branch: br.id, prog: pg.id, src, dob, age, cslr,
+      student, parent, phone, email, branch: br.id, prog: pg.id, src, dob, age, cslr, enq,
       school: txt(r.school, 160), grade: txt(r.grade, 40), curr: txt(r.curr, 60), camp: txt(r.camp, 120) || 'Bulk import',
       notes: txt(r.notes, 2000), wa: !!wa, em: !!em,
     };
