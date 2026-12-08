@@ -633,10 +633,12 @@ MODALS.leadImport = function (m) {
       size: 'lg',
       body: head + tbl,
       foot: done
-        ? (show.length
-            ? '<button class="btn" data-act="impErrCsv">' + ic('download') + ' Rows not imported (CSV)</button>'
-            : '') + '<button class="btn primary" data-act="impClose">Close</button>'
-        : '<button class="btn" data-act="impBack">Back</button><button class="btn primary" data-act="impGo"' +
+        ? '<button class="btn" data-act="impReport">' +
+          ic('download') +
+          ' Download results (Excel)</button><button class="btn primary" data-act="impClose">Close</button>'
+        : '<button class="btn" data-act="impBack">Back</button><button class="btn" data-act="impReport">' +
+          ic('download') +
+          ' Download check (Excel)</button><button class="btn primary" data-act="impGo"' +
           (s.ready ? '' : ' disabled') +
           '>Import ' +
           s.ready +
@@ -739,6 +741,7 @@ ACT.impCheck = function () {
   req('POST', '/leads/import', impBody(true))
     .then(function (r) {
       st.res = r;
+      st.done = false;
       openModal('leadImport', { step: 'check' });
     })
     .catch(function (e) {
@@ -758,6 +761,7 @@ ACT.impGo = function () {
   req('POST', '/leads/import', impBody(false))
     .then(function (r) {
       st.res = r;
+      st.done = true;
       return reload(true).then(function () {
         openModal('leadImport', { step: 'done' });
       });
@@ -772,45 +776,183 @@ ACT.impClose = function () {
   closeModal();
   go('leads');
 };
-ACT.impErrCsv = function () {
-  var st = impState(),
-    q = function (v) {
-      v = String(v == null ? '' : v);
-      return /[",\n;]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
-    };
-  var bad = st.res.results.filter(function (r) {
-      return r.status !== 'created';
-    }),
-    byRow = {};
-  st.leads.forEach(function (l) {
+/** A workbook from plain sheets: [{ name, rows: [[cell, …], …], widths: [n, …] }]. */
+function xlsxBook(sheets) {
+  var M = 'http://schemas.openxmlformats.org/',
+    ws = M + 'officeDocument/2006/relationships/worksheet',
+    sh = 'application/vnd.openxmlformats-officedocument.spreadsheetml.';
+  var n = sheets.map(function (x, i) {
+    return i + 1;
+  });
+  return zipStore(
+    [
+      {
+        name: '[Content_Types].xml',
+        text:
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="' +
+          M +
+          'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="' +
+          sh +
+          'sheet.main+xml"/>' +
+          n
+            .map(function (k) {
+              return '<Override PartName="/xl/worksheets/sheet' + k + '.xml" ContentType="' + sh + 'worksheet+xml"/>';
+            })
+            .join('') +
+          '</Types>',
+      },
+      {
+        name: '_rels/.rels',
+        text:
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="' +
+          M +
+          'package/2006/relationships"><Relationship Id="rId1" Type="' +
+          M +
+          'officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+      },
+      {
+        name: 'xl/workbook.xml',
+        text:
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="' +
+          M +
+          'spreadsheetml/2006/main" xmlns:r="' +
+          M +
+          'officeDocument/2006/relationships"><sheets>' +
+          sheets
+            .map(function (x, i) {
+              return '<sheet name="' + xmlEsc(x.name) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>';
+            })
+            .join('') +
+          '</sheets></workbook>',
+      },
+      {
+        name: 'xl/_rels/workbook.xml.rels',
+        text:
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="' +
+          M +
+          'package/2006/relationships">' +
+          n
+            .map(function (k) {
+              return '<Relationship Id="rId' + k + '" Type="' + ws + '" Target="worksheets/sheet' + k + '.xml"/>';
+            })
+            .join('') +
+          '</Relationships>',
+      },
+    ].concat(
+      sheets.map(function (x, i) {
+        return { name: 'xl/worksheets/sheet' + (i + 1) + '.xml', text: sheetXml(x.rows, x.widths) };
+      }),
+    ),
+  );
+}
+/**
+ * The import split into accepted and not accepted rows, with every column from the uploaded sheet, the CRM result
+ * and the reason, plus a summary with the counts and the most common problems. Works after the check and after
+ * the import.
+ */
+window.lofImportReport = function (st, done) {
+  var allowDups = !!(st.opts && st.opts.dups);
+  var accepted = function (r) {
+    return done ? r.status === 'created' : r.status === 'ready' || (r.status === 'duplicate' && allowDups);
+  };
+  var label = function (r) {
+    if (r.status === 'created') return 'Created';
+    if (r.status === 'ready') return 'Ready to import';
+    if (r.status === 'duplicate') return accepted(r) ? 'Duplicate – imported anyway' : 'Duplicate – skipped';
+    return 'Error';
+  };
+  var byRow = {};
+  (st.leads || []).forEach(function (l) {
     byRow[l.row] = l;
   });
-  var lines = [
-    IMP_COLS.map(function (c) {
-      return c[1].replace(' *', '');
-    }).concat(['Problem']),
-  ].concat(
-    bad.map(function (r) {
-      var l = byRow[r.row] || {};
-      return IMP_COLS.map(function (c) {
-        return l[c[0]] || '';
-      }).concat([r.message]);
+  var cols = IMP_COLS.map(function (c) {
+    return c[1].replace(' *', '');
+  });
+  var line = function (r, extra) {
+    var l = byRow[r.row] || {};
+    return [r.row, label(r)].concat(extra, IMP_COLS.map(function (c) {
+      return l[c[0]] == null ? '' : String(l[c[0]]);
+    }));
+  };
+  var res = (st.res && st.res.results) || [];
+  var ok = res.filter(accepted),
+    bad = res.filter(function (r) {
+      return !accepted(r);
+    });
+  var byRowNo = function (a, b) {
+    return a.row - b.row;
+  };
+  ok.sort(byRowNo);
+  bad.sort(byRowNo);
+  // most common problems: the same message with the cell values taken out
+  var why = {};
+  bad.forEach(function (r) {
+    String(r.message || label(r))
+      .split('; ')
+      .forEach(function (m) {
+        m = m
+          .replace(/"[^"]*"/g, '…')
+          .replace(/row \d+/g, 'row …')
+          .replace(/(LD|ST|OP)-[\w-]+/g, '…');
+        why[m] = (why[m] || 0) + 1;
+      });
+  });
+  var whyRows = Object.keys(why)
+    .sort(function (a, b) {
+      return why[b] - why[a];
+    })
+    .map(function (k) {
+      return [k, String(why[k])];
+    });
+  var dupSkipped = bad.filter(function (r) {
+      return r.status === 'duplicate';
+    }).length,
+    errs = bad.length - dupSkipped;
+  var summary = [
+    ['Lead import ' + (done ? 'results' : 'check')],
+    ['File', st.file || ''],
+    [done ? 'Imported on' : 'Checked on', new Date().toLocaleString('en-GB')],
+    [],
+    ['Rows in the sheet', String(res.length)],
+    [done ? 'Accepted (leads created)' : 'Accepted (ready to import)', String(ok.length)],
+    ['Not accepted', String(bad.length)],
+    ['   with errors', String(errs)],
+    ['   already in the CRM (skipped)', String(dupSkipped)],
+    [],
+  ].concat(whyRows.length ? [['Why rows were not accepted', 'Rows']].concat(whyRows) : []);
+  var w = [8, 26].concat(
+    cols.map(function (c) {
+      return Math.max(14, c.length + 4);
     }),
   );
-  saveBlob(
-    new Blob(
-      [
-        '﻿' +
-          lines
-            .map(function (l) {
-              return l.map(q).join(',');
-            })
-            .join('\r\n'),
-      ],
-      { type: 'text/csv' },
-    ),
-    'leads-not-imported.csv',
-  );
+  return xlsxBook([
+    { name: 'Summary', rows: summary, widths: [60, 40] },
+    {
+      name: 'Accepted (' + ok.length + ')',
+      rows: [['Row', 'Result', done ? 'Lead ID' : 'Note'].concat(cols)].concat(
+        ok.map(function (r) {
+          return line(r, [done ? r.id || '' : r.status === 'duplicate' ? r.message : '']);
+        }),
+      ),
+      widths: [8, 26, 16].concat(w.slice(2)),
+    },
+    {
+      name: 'Not accepted (' + bad.length + ')',
+      rows: [['Row', 'Result', 'Reason'].concat(cols)].concat(
+        bad.map(function (r) {
+          return line(r, [r.message || '']);
+        }),
+      ),
+      widths: [8, 26, 70].concat(w.slice(2)),
+    },
+  ]);
+};
+ACT.impReport = function () {
+  var st = impState();
+  if (!st.res) return;
+  var done = !!st.done,
+    base = String(st.file || 'leads').replace(/\.(xlsx|csv)$/i, '');
+  saveBlob(window.lofImportReport(st, done), base + (done ? ' - import results.xlsx' : ' - import check.xlsx'));
 };
 var _leadsImp = PAGES.leads;
 PAGES.leads = function (rt) {
