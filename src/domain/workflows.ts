@@ -459,8 +459,11 @@ export function linkPerms(perms: any, user: User) {
 export const canShareOppLink = (perms: any, user: User) =>
   String(perms?.enrollments?.[user.role] || '').includes('C') || String(perms?.opportunities?.[user.role] || '').includes('E') || String(perms?.payments?.[user.role] || '').includes('C');
 
+/** Opportunity payment links: live Easebuzz, or the Easebuzz test checkout on development/UAT copies (never production). */
+export const oppLinksAllowed = (env: Env) => easebuzzEnvironment(env) === 'prod' || env.APP_ENV !== 'production';
+
 export async function createOppPaymentLink(env: Env, repo: Repo, user: User, perms: any, oppId: string, changes: Change[], amount: number | undefined) {
-  if (easebuzzEnvironment(env) === 'test') throw new Error('Use the Andheri West UAT checkout in sandbox mode. Opportunity payment links require live Easebuzz.');
+  if (!oppLinksAllowed(env)) throw new Error('Opportunity payment links require live Easebuzz in production.');
   const opp = await repo.get<any>('opp', oppId);
   if (!opp || repo.isTest || opp.test) throw new Error('Opportunity not found');
   if (['Enrolled', 'Lost'].includes(opp.stage)) throw new Error(`This opportunity is already ${opp.stage.toLowerCase()}`);

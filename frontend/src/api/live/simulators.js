@@ -356,7 +356,7 @@ ACT.theme = function () {
   }
   _theme();
   LS.set('lof_theme', S.theme);
-  toast((S.theme === 'dark' ? 'Dark' : 'Light') + ' theme on', 'ok');
+  toast((S.theme === 'dark' ? 'Dark' : 'Light') + ' theme on', 'ok', 'theme');
 };
 var _saveFilter = ACT.saveFilter;
 ACT.saveFilter = function () {

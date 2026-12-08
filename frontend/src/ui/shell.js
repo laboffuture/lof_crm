@@ -258,7 +258,7 @@ function shell() {
         card('', `<div class="empty"><b>This screen failed to render</b>${esc(e.message)}</div>`);
     }
   }
-  return `<div class="shell${S.collapsed ? ' collapsed' : ''}${S.shell ? ' mob' : ''}"><aside class="side"><div class="brand"><img class="brand-logo" src="/lof-logo.png" alt="Lab of Future – CRM &amp; Sales" width="480" height="135"><span class="brand-mark" aria-hidden="true"></span></div><nav class="nav" aria-label="Main">${sidebar()}</nav></aside><div class="main">${topbar()}<main class="content" id="main">${subtabs()}${body}</main></div></div>${modalHtml()}${S.callPop ? callPopHtml() : ''}`;
+  return `<div class="shell${S.collapsed ? ' collapsed' : ''}${S.shell ? ' mob' : ''}"><aside class="side"><div class="brand"><img class="brand-logo brand-light" src="/lof-logo.png" alt="Lab of Future – CRM &amp; Sales" width="480" height="135"><img class="brand-logo brand-dark" src="/lof-logoooo.png" alt="Lab of Future – CRM &amp; Sales" width="1826" height="455"><img class="brand-mark-img" src="/lof-normal.png" alt="Lab of Future" width="342" height="360"></div><nav class="nav" aria-label="Main">${sidebar()}</nav></aside><div class="main">${topbar()}<main class="content" id="main">${subtabs()}${body}</main></div></div>${modalHtml()}${S.callPop ? callPopHtml() : ''}`;
 }
 function render() {
   const ae = document.activeElement;

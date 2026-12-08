@@ -112,12 +112,13 @@ window.shell = function () {
   return deSim(_shell());
 };
 var _toast = window.toast;
-window.toast = function (msg, kind) {
+window.toast = function (msg, kind, key) {
   return _toast(
     String(msg)
       .replace(/\s?\((?:simulated|Simulated)[^)]*\)/g, '')
       .replace(/ \(simulated telephony\)/g, ''),
     kind,
+    key,
   );
 };
 var _addAudit = window.addAudit;

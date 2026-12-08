@@ -1,4 +1,5 @@
 /* req(): JSON requests with the CSRF header; error handling. */
+var lastServerOk = Date.now(); // last successful API answer – background polling checks the session after a long gap
 function req(method, path, body) {
   return fetch(API + path, {
     method: method,
@@ -30,6 +31,7 @@ function req(method, path, body) {
         err.body = j;
         throw err;
       }
+      lastServerOk = Date.now();
       return j;
     });
   });

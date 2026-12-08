@@ -12,6 +12,7 @@ import {
   setStage,
   readToken,
   loadSession,
+  sessionAlive,
   type Stage,
 } from '../lib/session';
 import { newTotpSecret, otpauthUri, verifyTotp, encryptSecret, decryptSecret } from '../lib/totp';
@@ -290,6 +291,12 @@ auth.get('/session', async (c) => {
   const s = t ? await loadSession(c.env, t.token) : null;
   const user = s ? await loadUser(new Repo(c.env.DB), s.staff_id) : null;
   return c.json(s && user ? { signedIn: true, stage: s.stage } : { signedIn: false });
+});
+
+/** Quiet session check for the browser: always 200, so a signed-out visit or an expired session is not a console error. */
+auth.get('/session', async (c) => {
+  c.header('cache-control', 'no-store');
+  return c.json({ signedIn: await sessionAlive(c.env, readToken(c.env, c.req.raw)?.token) });
 });
 
 auth.get('/me', requireAuth, async (c) => {

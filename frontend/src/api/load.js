@@ -12,11 +12,14 @@ function applyBootstrap(b, keepUi) {
     S[c] = b.data[c] || [];
   });
   S.paymentSandbox = b.server.payments?.easebuzzSandbox ?? true;
-  S.gupshupTemplates = b.server.gupshupTemplates || {};
+  // opportunity payment links: live Easebuzz, or the Easebuzz test checkout on development/UAT
+  S.oppLinkOn = b.server.payments?.oppLinks ?? !S.paymentSandbox;
   S.branchIdEdit = !!b.server.branchIdEdit; // System Administrator may change a branch Short ID (not on the live site)
   S.checkoutPayments = b.data.checkoutPayments || [];
   S.checkoutLms = b.data.checkoutLms || [];
-  S.checkoutOrderIds = new Set(S.enr.filter((enrollment) => enrollment.sandboxSource).map((enrollment) => enrollment.id));
+  S.checkoutOrderIds = new Set(
+    S.enr.filter((enrollment) => enrollment.sandboxSource).map((enrollment) => enrollment.id),
+  );
   S.checkoutPaid = new Map();
   for (const payment of S.checkoutPayments) {
     S.checkoutPaid.set(payment.enr, (S.checkoutPaid.get(payment.enr) || 0) + payment.amt);
@@ -86,6 +89,26 @@ function start() {
 }
 var timers = [];
 const backgroundRefreshMs = 20_000;
+/** After a long gap (tab hidden, laptop asleep) the session may have timed out: ask quietly before polling, so the
+ *  user is signed out cleanly instead of every background request failing with 401. */
+let sessionCheck = null;
+function sessionStillOpen() {
+  if (Date.now() - lastServerOk < 2 * 60_000) return Promise.resolve(true);
+  if (!sessionCheck)
+    sessionCheck = req('GET', '/auth/session')
+      .then(function (r) {
+        if (r && r.signedIn) return true;
+        if (S) signOut('Your session has ended – please sign in again.');
+        return false;
+      })
+      .catch(function () {
+        return false; // offline: try again on the next tick
+      })
+      .finally(function () {
+        sessionCheck = null;
+      });
+  return sessionCheck;
+}
 function startTimers() {
   timers.forEach(clearInterval);
   let refreshing = false;
@@ -100,6 +123,7 @@ function startTimers() {
       const session = S;
       refreshing = true;
       try {
+        if (!(await sessionStillOpen()) || S !== session) return;
         await flush();
         if (S === session && document.visibilityState === 'visible') await reload(false);
       } catch {
@@ -118,6 +142,7 @@ async function pollIncoming() {
   const session = S;
   checkingIncoming = true;
   try {
+    if (!(await sessionStillOpen()) || S !== session) return;
     const r = await req('GET', '/calls/incoming?since=' + encodeURIComponent(callSince));
     if (S !== session) return;
     callSince = r.now;

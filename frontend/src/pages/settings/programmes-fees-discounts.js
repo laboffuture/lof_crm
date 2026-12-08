@@ -13,7 +13,11 @@ CFG.programs = () =>
         { h: 'Duration · sessions · credits', f: (p) => esc(p.duration) + ' · ' + p.sessions + ' · ' + p.credits },
         { h: 'Courses (LMS ID)', f: (p) => esc(p.courses.map((c) => c.name + ' (' + c.moodleId + ')').join('; ')) },
         { h: 'Status', f: (p) => bdg(p.active ? 'Active' : 'Inactive', p.active ? 'ok' : '') },
-        { h: '', f: (p) => `<button class="btn sm" data-act="mProg" data-id="${p.id}">Edit</button>` },
+        {
+          h: '',
+          f: (p) =>
+            `<span class="row" style="flex-wrap:nowrap;justify-content:flex-end"><button class="btn sm" data-act="mProg" data-id="${p.id}">Edit</button>${isSysAdmin() ? `<button class="btn sm" style="color:var(--crit)" data-act="delProg" data-id="${esc(p.id)}">Delete</button>` : ''}</span>`,
+        },
       ],
       S.programs,
       { ps: 10 },
@@ -110,6 +114,93 @@ SUB.prog = (d, f) => {
   closeModal();
   cfgSave('Programme ' + d.name, 'code ' + d.code);
 };
+/* delete programmes and fees (System Administrator only; the server checks this too) */
+const isSysAdmin = () => me()?.role === 'System Administrator';
+const afterCatalogueChange = () => {
+  if (typeof flush === 'function')
+    flush()
+      .then(() => (typeof reload === 'function' ? reload(false) : null))
+      .catch(() => {});
+};
+function progUse(id) {
+  return [
+    [S.leads, 'leads'],
+    [S.opps, 'opportunities'],
+    [S.enr, 'enrolments'],
+  ]
+    .map(([arr, label]) => [(arr || []).filter((x) => x && x.prog === id).length, label])
+    .filter((x) => x[0])
+    .map((x) => x[0] + ' ' + x[1]);
+}
+ACT.delProg = (d) => {
+  if (!isSysAdmin()) return;
+  const p = S.programs.find((x) => x.id === d.id);
+  if (!p) return;
+  const fees = S.fees.filter((f) => f.prog === p.id).length;
+  const use = progUse(p.id);
+  const feeTxt = fees ? ` and its <b>${fees} fee entr${fees === 1 ? 'y' : 'ies'}</b>` : '';
+  confirmBox(
+    'Delete programme',
+    use.length
+      ? `<b>${esc(p.name)}</b> is used by ${esc(use.join(', '))}, so those records keep it in their history.<br><br>Deleting will <b>deactivate</b> it, take it off every branch and delete${feeTxt || ' its fees'}. It no longer appears when creating leads or enrolments.`
+      : `Delete <b>${esc(p.name)}</b> (${esc(p.code)})${feeTxt}? It is also taken off every branch. This cannot be undone.`,
+    'delProg',
+    p.id,
+    'Delete programme',
+    true,
+  );
+};
+CONFIRM.delProg = (id) => {
+  const p = S.programs.find((x) => x.id === id);
+  if (!p) return;
+  const used = progUse(id).length > 0;
+  S.fees = S.fees.filter((f) => f.prog !== id);
+  S.branches.forEach((b) => {
+    if ((b.programs || []).includes(id)) b.programs = b.programs.filter((x) => x !== id);
+  });
+  if (used) {
+    p.active = false;
+    p.branches = [];
+    addAudit('Programme deactivated (delete requested)', id, p.name + ' – in use, removed from all branches, fees deleted');
+    toast(p.name + ' is in use – deactivated, removed from all branches and its fees deleted', 'ok');
+  } else {
+    S.programs = S.programs.filter((x) => x.id !== id);
+    addAudit('Programme deleted', id, p.name + ' with its fees');
+    toast('Programme ' + p.name + ' deleted', 'ok');
+  }
+  render();
+  afterCatalogueChange();
+};
+ACT.delFee = (d) => {
+  if (!isSysAdmin()) return;
+  const f = S.fees.find((x) => x.id === d.id);
+  if (!f) return;
+  const all = d.all ? S.fees.filter((x) => x.branch === f.branch && x.prog === f.prog && x.pkg === f.pkg) : [f];
+  const what = `${esc(PNAME(f.prog))} · ${esc(branchName(f.branch))} · ${esc(f.pkg)}`;
+  confirmBox(
+    'Delete fee',
+    (all.length > 1
+      ? `Delete the <b>${what}</b> price with all <b>${all.length} versions</b>?`
+      : `Delete fee <b>${esc(f.id)}</b> (${what}, ${money(f.amt, f.cur)})?`) +
+      ' Existing enrolments keep the amounts they were enrolled with; new enrolments can no longer use this price. This cannot be undone.',
+    'delFee',
+    JSON.stringify({ id: f.id, all: !!d.all }),
+    'Delete fee',
+    true,
+  );
+};
+CONFIRM.delFee = (arg) => {
+  const { id, all } = JSON.parse(arg);
+  const f = S.fees.find((x) => x.id === id);
+  if (!f) return;
+  const gone = all ? S.fees.filter((x) => x.branch === f.branch && x.prog === f.prog && x.pkg === f.pkg) : [f];
+  const ids = new Set(gone.map((x) => x.id));
+  S.fees = S.fees.filter((x) => !ids.has(x.id));
+  addAudit('Fee deleted', [...ids].join(', '), PNAME(f.prog) + ' · ' + f.branch + ' · ' + f.pkg);
+  toast(ids.size > 1 ? ids.size + ' fee versions deleted' : 'Fee ' + id + ' deleted', 'ok');
+  render();
+  afterCatalogueChange();
+};
 /* fees */
 // The fee master must display the same current price as registration, regardless of load order.
 function currentFeeRows(fees) {
@@ -186,7 +277,7 @@ CFG.fees = () => {
               f: (f) => {
                 const current = applied(f);
                 const previous = current && current.id !== f.id && f.from <= TODAY;
-                return `<button class="btn sm" data-act="mFee" data-id="${previous ? current.id : f.id}">${previous ? 'Edit current fee' : 'Edit'}</button>`;
+                return `<span class="row" style="flex-wrap:nowrap;justify-content:flex-end"><button class="btn sm" data-act="mFee" data-id="${previous ? current.id : f.id}">${previous ? 'Edit current fee' : 'Edit'}</button>${isSysAdmin() ? `<button class="btn sm" style="color:var(--crit)" data-act="delFee" data-id="${esc(f.id)}" data-all="${F2.view === 'all' ? '' : '1'}">Delete</button>` : ''}</span>`;
               },
             },
           ],

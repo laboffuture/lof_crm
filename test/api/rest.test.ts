@@ -101,10 +101,10 @@ describe('REST resources', () => {
 });
 
 describe('first-call SLA by lead source', () => {
-  it('skips the first-call SLA for Manual (walk-in) leads but keeps it for other sources', async () => {
+  it('skips the first-call SLA for Walk-in leads but keeps it for other sources', async () => {
     const tok = await t.login(USERS.hassan);
     const base = { parent: 'Walk In', branch: 'KRM', prog: 'SPA', cat: 'Warm' };
-    const manual = await t.call('POST', '/api/v1/leads', { token: tok, body: { ...base, student: 'Manual Kid', phone: '+971 50 444 1001', src: 'Manual' } });
+    const manual = await t.call('POST', '/api/v1/leads', { token: tok, body: { ...base, student: 'Walk-in Kid', phone: '+971 50 444 1001', src: 'Walk-in' } });
     const web = await t.call('POST', '/api/v1/leads', { token: tok, body: { ...base, student: 'Web Kid', phone: '+971 50 444 1002', src: 'Website' } });
     expect(manual.status).toBe(201);
     expect(web.status).toBe(201);

@@ -124,20 +124,20 @@ PAGES.opp = function (rt) {
   var h = _oppPage(rt);
   var o = typeof oppById === 'function' ? oppById(rt.id) : null;
   if (!o || !inScope(o.branch)) return h;
-  if (!S.paymentSandbox && !['Enrolled', 'Lost'].includes(o.stage) && canShareLink()) {
+  if (S.oppLinkOn && !['Enrolled', 'Lost'].includes(o.stage) && canShareLink()) {
     var btn =
       '<button class="btn primary" data-act="oppPayLink" data-id="' +
       esc(o.id) +
       '">' +
       ic('link') +
-      ' Share payment link</button>';
+      ' Send payment link</button>';
     h = h.replace('<div class="row" style="margin-bottom:14px">', '<div class="row" style="margin-bottom:14px">' + btn);
     h = h.replace('<button class="btn primary" data-act="enrollOpp"', '<button class="btn" data-act="enrollOpp"');
   }
   return h + oppLinksCard(o);
 };
 ACT.oppPayLink = function (d) {
-  if (S.paymentSandbox) return;
+  if (!S.oppLinkOn) return;
   ACT.enrollOpp({ ...d, viaLink: true });
 };
 // The server lists eligible UAT branches only for configured sandbox environments.
@@ -151,7 +151,7 @@ function wizOnlineBlocked(w) {
   if (S.paymentSandbox && S.uatCheckoutBranches?.length)
     return 'For sandbox checkout, leave Linked admission blank and choose an eligible INR branch.';
   if (!w || !w.opp) return 'Online payment links are created from an Opportunity – start the enrolment from one';
-  if (S.paymentSandbox) return 'Easebuzz is in test mode – online links cannot be sent to parents';
+  if (!S.oppLinkOn) return 'Online payment links need live Easebuzz';
   if (!canShareLink()) return 'Your role cannot share payment links';
   return '';
 }
@@ -165,7 +165,7 @@ CHG.wizVia = function (el) {
 };
 // Enrolment wizard, counter payment step → switch to payment-link mode in place
 ACT.wizToLink = function () {
-  if (!S.wiz || !S.wiz.opp || S.paymentSandbox || !canShareLink()) return;
+  if (!S.wiz || !S.wiz.opp || !S.oppLinkOn || !canShareLink()) return;
   S.wiz.viaLink = true;
   render();
 };
@@ -241,7 +241,7 @@ PAGES.wizard = function (rt) {
   if (w && !w.viaLink && w.step === 3) {
     // Counter payment step: instead of the "use Payments → Send payment link" message, offer the link right here
     // (same wizard, switched to payment-link mode; everything filled in so far is kept)
-    var canLink = !!w.opp && !S.paymentSandbox && canShareLink();
+    var canLink = !!w.opp && S.oppLinkOn && canShareLink();
     h = h.replace(
       /<div class="banner" style="margin-top:12px">(?:(?!<\/?div)[\s\S])*?Payment gateway is not connected\.[^<]*<\/div>/,
       canLink
@@ -358,6 +358,9 @@ SUB.wizLink = function (d, f) {
   var amount = plan === 'full' ? c.total : sch[0].amt;
   var btn = document.querySelector('[data-act="wizNext"]');
   if (btn) btn.disabled = true;
+  // open the tab now (inside the click) so the browser allows it; it goes to the Easebuzz checkout once the link exists
+  var checkout = window.open('', '_blank');
+  if (checkout) checkout.document.write('<p style="font:14px sans-serif;padding:24px">Creating the payment link…</p>');
   const state = S;
   const saved = new Map();
   w.linkSaving = true;
@@ -389,13 +392,45 @@ SUB.wizLink = function (d, f) {
         if (S.oppLinks) delete S.oppLinks[oppId];
         go('opp', { id: oppId });
         openModal('plink', { link: r });
+        if (checkout && !checkout.closed) {
+          checkout.opener = null;
+          checkout.location.replace(r.url); // Easebuzz checkout (through the CRM link)
+          checkout = null;
+        }
       });
     })
     .catch(function (e) {
       if (S === state) toast(e.message, 'err');
+    })
+    .then(function () {
+      if (checkout && !checkout.closed) checkout.close(); // no link was created
     })
     .finally(function () {
       w.linkSaving = false;
       if (btn) btn.disabled = false;
     });
 };
+// Admissions board and decisions list: "Payment link" next to each "Enrol" button (same flow as the opportunity page)
+['admPipeline', 'admDecisions'].forEach(function (page) {
+  var orig = PAGES[page];
+  if (!orig) return;
+  PAGES[page] = function (rt) {
+    var h = orig(rt);
+    if (!S.oppLinkOn || !canShareLink()) return h;
+    return h.replace(
+      /<button class="btn sm primary"( style="margin-top:6px")? data-act="enrollOpp" data-id="([^"]+)">Enrol<\/button>/g,
+      function (m, style, id) {
+        return (
+          m +
+          ' <button class="btn sm"' +
+          (style || '') +
+          ' data-act="oppPayLink" data-id="' +
+          id +
+          '">' +
+          ic('link') +
+          ' Payment link</button>'
+        );
+      },
+    );
+  };
+});

@@ -2,6 +2,12 @@
 // Excel (.xlsx) or CSV, one lead per row. The file is read here (no library: .xlsx is a zip of XML), every row is
 // checked on the server first, and only then created – with the normal routing, duplicate check and first-call task.
 var IMP_COLS = [
+  // first column, mandatory: when the enquiry came in, e.g. 20/11/2026 19:09:12
+  [
+    'enq',
+    'Received on *',
+    ['receivedon', 'received', 'receiveddate', 'receivedat', 'receiveddatetime', 'enquirydate', 'enquiredon', 'datetime'],
+  ],
   ['student', 'Student name *', ['studentname', 'student', 'childname', 'child', 'name', 'studentfullname']],
   [
     'parent',
@@ -227,7 +233,7 @@ function sheetToLeads(rows) {
     if (col && map[col[0]] === undefined) map[col[0]] = i;
     else unknown.push(rows[0].cells[i]);
   });
-  var missing = ['student', 'parent', 'phone'].filter(function (k) {
+  var missing = ['enq', 'student', 'parent', 'phone'].filter(function (k) {
     return map[k] === undefined;
   });
   if (missing.length)
@@ -250,6 +256,16 @@ function sheetToLeads(rows) {
     });
     if (/^\d{4,6}(\.\d+)?$/.test(o.dob || ''))
       o.dob = new Date(Date.UTC(1899, 11, 30) + Math.floor(+o.dob) * 864e5).toISOString().slice(0, 10);
+    // an Excel date-time cell arrives as a number (days since 1899-12-30, the fraction is the time of day)
+    if (/^\d{4,6}(\.\d+)?$/.test(o.enq || '')) {
+      var t = new Date(Date.UTC(1899, 11, 30) + Math.round(+o.enq * 864e5 / 1000) * 1000),
+        p2 = function (n) {
+          return String(n).padStart(2, '0');
+        };
+      o.enq =
+        p2(t.getUTCDate()) + '/' + p2(t.getUTCMonth() + 1) + '/' + t.getUTCFullYear() + ' ' +
+        p2(t.getUTCHours()) + ':' + p2(t.getUTCMinutes()) + ':' + p2(t.getUTCSeconds());
+    }
     return o;
   });
   return { leads: leads, unknown: unknown };
@@ -400,13 +416,19 @@ window.lofLeadTemplate = function () {
   var notes = [
     ['How to fill in the Leads sheet'],
     ['One lead per row. Keep the first row (column names) as it is.'],
-    ['Required: Student name, Parent name, Mobile (with country code, e.g. +971 50 123 4567).'],
+    [
+      'Required: Received on, Student name, Parent name, Mobile (with country code, e.g. +971 50 123 4567).',
+    ],
+    ['Indian 10-digit mobiles (9876543210) get +91 added automatically; other numbers need their country code.'],
+    [
+      'Received on (first column): the date and time the enquiry came in, as 20/11/2026 19:09:12 – UAE time for UAE branches, India time for India branches.',
+    ],
     ['Branch, Programme, Source and Category can be left empty – the values chosen in the import window are used.'],
     ['Date of birth as 31/05/2014. Consent columns: Yes or No (empty = Yes).'],
     [
       'Counsellor is optional – leads without one are assigned by the routing rules. Write the name only, e.g. Priya Nair.',
     ],
-    ['Valid names are on the "Valid values" sheet. At most 500 rows per file.'],
+    ['Valid names are on the "Valid values" sheet. At most 2000 rows per file.'],
   ];
   var M = 'http://schemas.openxmlformats.org/',
     ws = M + 'officeDocument/2006/relationships/worksheet',
@@ -490,7 +512,7 @@ function impState() {
       opts: {
         branch: brs.length === 1 ? brs[0][0] : '',
         prog: '',
-        src: 'Manual',
+        src: 'Walk-in',
         cat: 'Warm',
         send: false,
         dups: false,
@@ -640,7 +662,7 @@ MODALS.leadImport = function (m) {
     title: 'Import leads from Excel',
     size: 'lg',
     body:
-      '<p class="sm" style="margin-top:0">Upload an Excel (<b>.xlsx</b>) or <b>CSV</b> file with one lead per row – up to 500 at a time. <b>Student name</b>, <b>Parent name</b> and <b>Mobile</b> are required. Every row is checked first; nothing is created until you confirm.</p>' +
+      '<p class="sm" style="margin-top:0">Upload an Excel (<b>.xlsx</b>) or <b>CSV</b> file with one lead per row – up to 2000 at a time. <b>Student name</b>, <b>Parent name</b> and <b>Mobile</b> are required. Every row is checked first; nothing is created until you confirm.</p>' +
       '<p><button class="btn" data-act="impTemplate">' +
       ic('download') +
       ' Download Excel template</button></p>' +
@@ -648,11 +670,6 @@ MODALS.leadImport = function (m) {
       sel('branch', 'Branch', o.branch, optBranches(), 'Must be in the sheet') +
       sel('prog', 'Programme', o.prog, progs, 'Must be in the sheet') +
       sel('src', 'Source', o.src, srcs) +
-      sel('cat', 'Category', o.cat, [
-        ['Hot', 'Hot'],
-        ['Warm', 'Warm'],
-        ['Cold', 'Cold'],
-      ]) +
       '</div>' +
       '<div class="f" style="margin-top:10px"><label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" data-change="impOpt" data-k="send"' +
       (o.send ? ' checked' : '') +
@@ -692,8 +709,8 @@ CHG.impFile = function (el) {
     })
     .then(function (x) {
       if (!x.leads.length) throw new Error('The sheet has column names but no leads below them');
-      if (x.leads.length > 500)
-        throw new Error('The sheet has ' + x.leads.length + ' rows – at most 500 per file, split it');
+      if (x.leads.length > 2000)
+        throw new Error('The sheet has ' + x.leads.length + ' rows – at most 2000 per file, split it');
       st.leads = x.leads;
       st.unknown = x.unknown;
       st.file = f.name;

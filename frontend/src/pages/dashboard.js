@@ -3,7 +3,11 @@
 const inRange = (iso, r) =>
   r === 'all' || (r === 'month' ? dayKey(iso).startsWith('2026-10') : NOW - new Date(iso) <= +r * 864e5);
 let optBranches = () => S.branches.filter((b) => inScope(b.id)).map((b) => [b.id, b.name]);
-const optProgs = () => S.programs.filter((p) => p.active).map((p) => [p.id, p.name]);
+// Active programmes; with a branch, only those the System Administrator has made available at that branch
+const optProgs = (b) => {
+  const br = b ? S.branches.find((x) => x.id === b) : null;
+  return S.programs.filter((p) => p.active && (!br || (br.programs || []).includes(p.id))).map((p) => [p.id, p.name]);
+};
 const optCslr = (b) =>
   S.staff
     .filter((s) => s.role === 'Counsellor' && (!b || s.branch === b) && inScope(s.branch))
