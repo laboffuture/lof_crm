@@ -39,15 +39,18 @@ MODALS.tpl = (m) => {
   const t = m.id
     ? S.cfg.comms.find((x) => x.id === m.id)
     : { n: '', ch: 'WhatsApp', ev: 'Manual', body: '', auto: false, branch: 'All' };
+  const gupshup = !!gupshupTemplateFor(t);
   return {
     title: m.id ? 'Edit template' : 'Add template',
     size: 'lg',
     form: 'tpl',
-    body: `<input type="hidden" name="oid" value="${m.id || ''}"><div class="fgrid">${F('Template name', 'n', { v: t.n, req: 1 })}${F('Channel', 'ch', { v: t.ch, opts: ['WhatsApp', 'Email'] })}${F('Event', 'ev', { v: t.ev, opts: ['New lead', 'Enrolment completed', 'Payment received', 'Manual'] })}${F('Branch', 'branch', { v: t.branch, opts: ['All'].concat(S.branches.map((b) => b.name)) })}${F('Message', 'body', { t: 'textarea', rows: 5, v: t.body, req: 1, full: 1, help: 'Use {parent_name}, {student_name}, {programme}, {branch}, {counsellor}, {student_id}' })}${CK('Send automatically for this event', 'auto', t.auto, { full: 1 })}</div>`,
+    body: `<input type="hidden" name="oid" value="${m.id || ''}"><div class="fgrid">${F('Template name', 'n', { v: t.n, req: 1 })}${F('Channel', 'ch', { v: t.ch, opts: ['WhatsApp', 'Email'] })}${F('Event', 'ev', { v: t.ev, opts: ['New lead', 'Enrolment completed', 'Payment received', 'Manual'] })}${F('Branch', 'branch', { v: t.branch, opts: ['All'].concat(S.branches.map((b) => b.name)) })}${F(gupshup ? 'Approved message preview' : 'Message', 'body', { t: 'textarea', rows: 5, v: gupshup ? gupshupTemplatePreview(t) : t.body, req: !gupshup, full: 1, help: gupshup ? 'Paste the approved Gupshup body verbatim. The CRM sends it with the template ID.' : 'Use {parent_name}, {student_name}, {programme}, {branch}, {counsellor}, {student_id}' })}${CK('Send automatically for this event', 'auto', t.auto, { full: 1 })}</div>`,
   };
 };
 SUB.tpl = (d, f) => {
-  if (!need(f, d, ['n', 'body'])) return;
+  const existing = S.cfg.comms.find((t) => t.id === d.oid);
+  const gupshup = d.ch === 'WhatsApp' && !!gupshupTemplateFor(existing);
+  if (!need(f, d, gupshup ? ['n'] : ['n', 'body'])) return;
   const bad = (d.body.match(/\{[^}]*\}/g) || []).filter(
     (p) => !['{parent_name}', '{student_name}', '{programme}', '{branch}', '{counsellor}', '{student_id}'].includes(p),
   );

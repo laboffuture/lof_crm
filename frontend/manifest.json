@@ -26,6 +26,7 @@
     "pages/tasks-calendar-calls.js",
     "pages/opportunities.js",
     "pages/admissions.js",
+    "pages/registration-phone.js",
     "pages/enrolment-wizard.js",
     "pages/students.js",
     "pages/payments.js",

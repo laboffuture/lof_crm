@@ -132,6 +132,7 @@ Datasets: `leads, opportunities, students, enrollments, instalments, payments, r
 | `GET/POST /webhooks/meta` | Meta Lead Ads | `hub.verify_token`; `X-Hub-Signature-256` |
 | `GET/POST /webhooks/whatsapp` | WhatsApp Cloud API | `hub.verify_token`; `X-Hub-Signature-256` |
 | `POST /webhooks/gupshup/leads` | Gupshup WhatsApp Flow submission | `Authorization: Bearer <GUPSHUP_WEBHOOK_SECRET>` |
+| `POST /webhooks/gupshup/delivery` | Gupshup Enterprise WhatsApp delivery events | `GUPSHUP_DELIVERY_WEBHOOK_SECRET` in `X-LOF-Gupshup-Delivery-Token`, as a path segment, or in `?token=` |
 | `POST /webhooks/lms/leads` | LMS enquiry form submission | `Authorization: Bearer <LMS_LEAD_WEBHOOK_SECRET>` |
 | `GET/POST /webhooks/exotel/incoming` | Exotel passthru | `?token=` |
 | `POST /webhooks/exotel/status` | Exotel status callback | `?token=` |
@@ -140,6 +141,32 @@ Datasets: `leads, opportunities, students, enrollments, instalments, payments, r
 | `GET /webhooks/pay/return` | Customer return page | Status re-checked with the gateway |
 
 All webhooks are idempotent (provider event IDs are recorded) and logged with secrets redacted. Signatures are compared in constant time. Optional: `EXOTEL_ALLOWED_IPS` (comma-separated) restricts the Exotel endpoints; `TURNSTILE_SECRET` adds Cloudflare Turnstile to the website form.
+
+### Sending Gupshup WhatsApp templates
+
+Set `GUPSHUP_CLIENT_ID` and `GUPSHUP_API_TOKEN` in the CRM runtime. Set `GUPSHUP_TEMPLATE_IDS` to a JSON object mapping each CRM communication template ID to the approved numeric WhatsApp template ID for the Enterprise Gateway API. Keep the numeric IDs quoted, for example `{"T7":"1234567890123456"}`.
+
+Enable WhatsApp in CRM integrations and use `INTEGRATION_MODE=auto` for live sending. The current adapter sends static templates. For an internal delivery test, select a mapped manual template on a test lead with WhatsApp consent and the agreed recipient number. The Testing Console's Gupshup connection check validates the local configuration. Verify delivery on the recipient device after the send.
+
+Paste the approved text into the mapped template's **Approved message preview** field under **Settings → Configuration → Communication**. The CRM shows it in the composer and sends it as `msg` alongside the template ID. When the preview is blank, the CRM sends the template ID alone.
+
+### Testing Gupshup delivery from localhost
+
+Set `GUPSHUP_DELIVERY_WEBHOOK_SECRET` to a random value in `.dev.vars`, and set `GUPSHUP_DELIVERY_TEST_PHONE` to your test number with the country code. Restart the local CRM and use an HTTPS tunnel to its port. In Gupshup Console, open **Integrations → Webhooks → Add New Webhooks**. Select **Campaign Manager and API → Outbound message events** and enable **Delivered** and **Failed** (add **Sent** or **Read** if needed). Use `https://<tunnel-host>/webhooks/gupshup/delivery/<GUPSHUP_DELIVERY_WEBHOOK_SECRET>` in the URL-only form and keep the full URL private. If callback headers are available, use `https://<tunnel-host>/webhooks/gupshup/delivery` and send the secret in `X-LOF-Gupshup-Delivery-Token`. Gupshup sends new delivery events to one callback URL per account. [Gupshup webhook setup](https://console-docs.gupshup.io/docs/webhooks)
+
+After a new test send, open **Settings → Testing console → Logs**, filter by **WhatsApp templates (Gupshup)**, and look for `messages.delivery` with the send's message ID. Open the log for the event, reason, and any error codes. Setting the test phone limits logged events to that number. The log omits phone numbers and message content.
+
+### Gupshup payment-link API
+
+In your Gupshup Self-Serve app, create a payment template with one body variable for the checkout URL. For example, use the body `Please use {{1}} to complete your Lab of Future payment. Contact the admissions team if you need help.` After Meta approval, use **Copy as cURL** to find the template ID from that app.
+
+Set `GUPSHUP_PAYMENT_APP_NAME`, `GUPSHUP_PAYMENT_SOURCE` (the business sender number with its country code), and `GUPSHUP_PAYMENT_TEMPLATE_ID` in the CRM runtime. Set `GUPSHUP_PAYMENT_APP_TOKEN` or `GUPSHUP_PAYMENT_API_KEY` from the same app. The app token takes precedence when both are set. Enable WhatsApp in CRM Integrations and use `INTEGRATION_MODE=auto`. [Gupshup text templates](https://docs.gupshup.io/reference/sending-text-template)
+
+If staff need more choices, set `GUPSHUP_PAYMENT_TEMPLATES` to a JSON object that maps display labels to approved payment template IDs, for example `{"Payment link (English)":"APPROVED_ID_1","Payment link (Hindi)":"APPROVED_ID_2"}`. Each template must accept one body variable for the checkout URL. You can use this list on its own or alongside `GUPSHUP_PAYMENT_TEMPLATE_ID`.
+
+An authorized API caller can get the saved parent mobile and configured templates from `GET /api/v1/payments/links/:id/whatsapp`, then submit `mobile` and `templateId` to `POST` on the same path. The CRM supplies the generated checkout URL as the template variable. For a sandbox test in a non-production CRM, save your test number as the parent mobile on a dedicated test enrolment. A successful response confirms submission to Gupshup. Verify delivery on the recipient device.
+
+Set `GUPSHUP_PAYMENT_SANDBOX_TEST_TEMPLATE_ID` to make an approved static Enterprise template available through the payment-link API for sandbox delivery testing. This option uses `GUPSHUP_CLIENT_ID` and `GUPSHUP_API_TOKEN` and sends the template as approved without a checkout URL.
 
 ### Gupshup WhatsApp enquiry form
 

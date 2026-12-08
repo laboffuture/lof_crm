@@ -399,7 +399,7 @@ ACT.tcEasebuzz = function () {
   render();
   req('POST', '/testing/easebuzz/link', {})
     .then(function (link) {
-      openModal('plink', { link: link });
+      openModal('plink', { link });
     })
     .catch(function (e) {
       toast(e.message, 'err');

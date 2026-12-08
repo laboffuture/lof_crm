@@ -110,7 +110,7 @@ PAGES.wizard = (rt) => {
     } else
       body =
         link +
-        `<form id="wf1" data-submit="wizStep1"><div id="dupbox"></div><div class="fgrid"><div class="sec">Student</div>${F('First name', 'first', { v: d.first, req: 1 })}${F('Last name', 'last', { v: d.last, req: 1 })}${F('Date of birth', 'dob', { t: 'date', v: d.dob, req: 1, help: 'Age is calculated automatically.' })}${F('Gender', 'gender', { opts: ['Female', 'Male', 'Other'], v: d.gender || 'Female' })}${F('Nationality', 'nat', { v: d.nat })}${F('Student e-mail', 'semail', { t: 'email', v: d.semail, help: 'Required for LMS delivery. Use the student’s LMS account email, different from the parent’s.' })}${F('Student mobile', 'smob', { v: d.smob, help: 'Optional, with country code.' })}${F('School', 'school', { v: d.school })}${F('Grade', 'grade', { v: d.grade })}${F('Curriculum / board', 'curr', { v: d.curr })}${F('Address', 'address', { v: d.address, full: 1 })}<div class="sec">Parent / guardian</div>${F('Name', 'pname', { v: d.pname, req: 1 })}${F('Relationship', 'prel', { opts: ['Father', 'Mother', 'Legal Guardian'], v: d.prel })}${F('Mobile', 'pmob', { v: d.pmob, req: 1, chg: 'wizDup' })}${F('Email', 'pemail', { t: 'email', v: d.pemail, req: 1, chg: 'wizDup' })}${F('Profession', 'pjob', { v: d.pjob })}</div></form>`;
+        `<form id="wf1" data-submit="wizStep1"><div id="dupbox"></div><div class="fgrid"><div class="sec">Student</div>${F('First name', 'first', { v: d.first, req: 1 })}${F('Last name', 'last', { v: d.last, req: 1 })}${F('Date of birth', 'dob', { t: 'date', v: d.dob, req: 1, help: 'Age is calculated automatically.' })}${F('Gender', 'gender', { opts: ['Female', 'Male', 'Other'], v: d.gender || 'Female' })}${F('Nationality', 'nat', { v: d.nat })}${F('Student e-mail', 'semail', { t: 'email', v: d.semail, help: 'Required for LMS delivery. Use the student’s LMS account email, different from the parent’s.' })}${wizPhoneField('Student mobile', 'smob')}${F('School', 'school', { v: d.school })}${F('Grade', 'grade', { v: d.grade })}${F('Curriculum / board', 'curr', { v: d.curr })}${F('Address', 'address', { v: d.address, full: 1 })}<div class="sec">Parent / guardian</div>${F('Name', 'pname', { v: d.pname, req: 1 })}${F('Relationship', 'prel', { opts: ['Father', 'Mother', 'Legal Guardian'], v: d.prel })}${wizPhoneField('Parent mobile', 'pmob', true)}${F('Email', 'pemail', { t: 'email', v: d.pemail, req: 1, chg: 'wizDup' })}${F('Profession', 'pjob', { v: d.pjob })}</div></form>`;
   }
   if (w.step === 2) {
     const stu = w.stu ? stuById(w.stu) : null;
@@ -292,7 +292,7 @@ CHG.wizDup = (el) => {
     values = fd(f),
     children = wizStudentMatches(values),
     emailMatch = values.semail && children.some((s) => wizStudentEmail(s.email) === wizStudentEmail(values.semail)),
-    parents = findDup(values.pmob, values.pemail).filter((x) => x.kind === 'Student'),
+    parents = findDup(wizInternationalPhone(values.pmob, values.pmobCountry) || values.pmob, values.pemail).filter((x) => x.kind === 'Student'),
     matches = children.length ? children.map((s) => ({ id: s.id, name: s.first + ' ' + s.last })) : parents;
   $('#dupbox').innerHTML = matches.length
     ? `<div class="banner" style="display:block;${children.length ? 'background:var(--warn-bg)' : ''}"><b>${children.length ? 'Possible existing student.' : 'Parent contact already on file.'}</b> ${emailMatch ? 'This student email is already registered. Select the existing student, or enter a different student email for another child.' : children.length ? 'The full name and date of birth match a saved student. Select their profile, or verify the details and click Continue again for a different child.' : 'This parent phone or email is linked to the student(s) below. You can keep these parent details and continue registering a different child.'}${matches.map((x) => `<div class="row" style="margin-top:6px;color:var(--fg)"><span>${esc(x.name)} · <span class="mono">${x.id}</span></span><button type="button" class="btn sm" data-act="wizUse" data-id="${x.id}">Use existing student</button></div>`).join('')}</div>`
@@ -324,6 +324,15 @@ CHG.wizFee = (el) => {
 };
 SUB.wizStep1 = (d, f) => {
   if (!need(f, d, ['first', 'last', 'dob', 'pname', 'pmob', 'pemail'])) return;
+  for (const field of ['smob', 'pmob']) {
+    const phone = wizInternationalPhone(d[field], d[field + 'Country']);
+    if (phone === undefined) {
+      setErr(f, field, 'Select a country code and enter the mobile number, or enter the full number starting with +.');
+      f.elements[field].focus();
+      return;
+    }
+    d[field] = phone;
+  }
   if (!/^\S+@\S+\.\S+$/.test(d.pemail)) {
     setErr(f, 'pemail', 'Enter a valid e-mail address');
     return;
@@ -532,12 +541,13 @@ SUB.wizFinish = (d, f, { draft = false } = {}) => {
   let pay = null;
   if (amt > 0) pay = addPay(S, e, amt, d.method, d.method === 'Cash' ? '—' : d.ref, nowIso(), me().id);
   const pcode = S.cfg.lms.programmes[e.prog] || {};
+  const lmsStatus = lmsPaymentReady(e) ? 'Pending' : 'Awaiting Payment';
   const m = {
     id: 'MS-' + String(S.seq.ms++).padStart(3, '0'),
     enr: e.id,
     stu: s.id,
     op: 'enrol',
-    status: e.payStatus === 'Paid' ? 'Pending' : 'Awaiting Payment',
+    status: lmsStatus,
     mid: null,
     cid: pcode.track || '—',
     credits: (pcode.credits || []).slice(),
@@ -546,7 +556,7 @@ SUB.wizFinish = (d, f, { draft = false } = {}) => {
     last: nowIso(),
     err: '',
     attempts: 0,
-    hist: [{ at: nowIso(), s: 'Pending', msg: 'LMS purchase waits until full payment' }],
+    hist: [{ at: nowIso(), s: lmsStatus, msg: lmsStatus === 'Pending' ? 'Purchase queued for LMS' : 'LMS purchase waits for payment of the first scheduled amount' }],
   };
   S.ms.push(m);
   e.ms = m.id;
@@ -622,7 +632,7 @@ function wizSaved(w) {
   }
   toast(
     (isNew ? 'Student ' + studentId + ' registered and ' : 'Additional programme ') +
-      'enrolled. LMS purchase is sent after full payment.',
+      'enrolled. LMS delivery starts after the first scheduled payment is complete.',
     'ok',
   );
 }

@@ -36,6 +36,7 @@ const WEBHOOK_PATHS: Partial<Record<IntegrationKey, string[]>> = {
   website: ['POST /webhooks/website'],
   meta: ['GET+POST /webhooks/meta'],
   whatsapp: ['GET+POST /webhooks/whatsapp'],
+  gupshup: ['POST /webhooks/gupshup/delivery'],
   exotel: ['/webhooks/exotel/incoming?token=…', '/webhooks/exotel/status?token=…'],
   telr: ['POST /webhooks/telr', 'GET /webhooks/pay/return'],
   razorpay: ['POST /webhooks/razorpay'],
