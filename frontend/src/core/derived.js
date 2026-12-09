@@ -17,15 +17,33 @@ function load(cid) {
 function sla(l) {
   if (SLA_EXEMPT_SRC.includes(l.src)) return { s: 'Not required', k: '' };
   if (l.status !== 'Open' && !l.fc && l.status !== 'Converted') return { s: '—', k: '' };
+  // SLA time counts only in the branch's working days and hours (core/biz-hours.js)
   if (l.fc) {
-    const m = Math.round((new Date(l.fc) - new Date(l.enq)) / 6e4);
+    const m = Math.round(slaElapsed(l.branch, l.enq, l.fc));
     return { s: 'Completed', k: 'ok', late: m > S.cfg.sla.mins, mins: m };
   }
-  const el = (NOW - new Date(l.enq)) / 6e4,
+  const el = slaElapsed(l.branch, l.enq, NOW),
     lim = S.cfg.sla.mins;
   if (el >= lim) return { s: 'Breached', k: 'crit', over: Math.round(el - lim), el };
   if (el >= (lim * S.cfg.sla.warnPct) / 100) return { s: 'Due Soon', k: 'warn', el };
   return { s: 'On Track', k: 'info', el };
+}
+/** How this lead's first-call SLA is counted, so anyone can check the maths on the lead page. */
+function slaRule(l) {
+  const st = sla(l);
+  if (st.s === 'Not required') return 'Not required for ' + esc(l.src) + ' leads';
+  const b = slaBranch(l.branch),
+    h = branchHours(b),
+    mins = S.cfg.sla.mins;
+  const hrs = (mins / 60).toFixed(mins % 60 ? 1 : 0) + ' h';
+  if (!slaUsesBizHours()) return hrs + ' clock time from the enquiry · due ' + fDT(slaDue(l.branch, l.enq, mins).toISOString());
+  const where = esc((b && b.name) || l.branch) + ': ' + (h.ok ? esc(b.days + ' · ' + b.hours) : 'hours not set – every day 09:00–19:00 used');
+  const used = st.mins != null ? st.mins : Math.round(st.el || 0);
+  return (
+    hrs + ' in branch hours (' + where + ')' +
+    ' · used ' + Math.floor(used / 60) + ' h ' + (used % 60) + ' min' +
+    (l.fc ? '' : ' · due ' + fDT(slaDue(l.branch, l.enq, mins).toISOString()))
+  );
 }
 function eligibility(st, branch, prog, cat) {
   return S.staff

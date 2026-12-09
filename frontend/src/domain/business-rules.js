@@ -175,7 +175,7 @@ function createLead(d, by) {
       id: 'T-' + S.seq.task++,
       lead: id,
       cslr: l.cslr,
-      due: new Date(NOW.getTime() + R.sla.mins * 6e4).toISOString(),
+      due: slaDue(l.branch, l.enq, R.sla.mins).toISOString(),
       type: 'First call',
       status: 'Pending',
       remarks: 'First-call SLA task',

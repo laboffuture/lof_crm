@@ -13,6 +13,7 @@
     "core/reference-data.js",
     "core/seed-data.js",
     "core/lookups.js",
+    "core/biz-hours.js",
     "core/derived.js",
     "ui/runtime.js",
     "ui/kit.js",

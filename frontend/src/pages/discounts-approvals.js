@@ -554,7 +554,7 @@ PAGES.slaBreaches = () => {
         S.cfg.sla.escMins +
         ' min',
     ) +
-    `<div class="grid g2">${card('First-call SLA status', donut(st))}${card('Escalation rule', `<p class="sm" style="margin:0">Uncalled leads past ${S.cfg.sla.escMins} min escalate to <b>${esc(S.cfg.sla.escTo)}</b>. Business-hours handling: <i>${esc(S.cfg.sla.biz)}</i>.</p>`)}</div><div style="height:14px"></div>` +
+    `<div class="grid g2">${card('First-call SLA status', donut(st))}${card('Escalation rule', `<p class="sm" style="margin:0">Uncalled leads past ${S.cfg.sla.escMins} min escalate to <b>${esc(S.cfg.sla.escTo)}</b>. SLA time is counted in <i>${slaUsesBizHours() ? 'branch working days and hours' : 'clock time'}</i>.</p>`)}</div><div style="height:14px"></div>` +
     card(
       'Uncalled leads (breached or due soon)',
       table(
