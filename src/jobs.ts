@@ -1,3 +1,4 @@
+import { slaElapsed } from './domain/biz-hours';
 import { Repo, nowIso } from './lib/db';
 import type { Env, Job } from './types';
 import { processSync, sendComm, sendStudentMail, pushPaymentToErp, calendarForTask, settleLink } from './domain/workflows';
@@ -56,15 +57,17 @@ export async function cron(env: Env, waitUntil: (p: Promise<unknown>) => void) {
   const jobs: Job[] = [];
 
   // First-call SLA: notify on breach, escalate after escMins (not for Manual / walk-in leads)
+  // Time counts in the branch's business hours (working days and operational hours) unless the SLA is set to clock time
   const open = await repo.many<any>('lead', 'status=?', ['Open']);
+  const branchById = new Map((await repo.many<any>('branch')).map((b) => [b.id, b]));
   for (const l of open) {
     if (l.fc || !needsFirstCall(l)) continue;
-    const el = (now - new Date(l.enq).getTime()) / 6e4;
+    const el = slaElapsed(cfg, branchById.get(l.branch), l.enq, now);
     let dirty = false;
     if (el >= cfg.sla.mins && !l.slaNotified) {
       l.slaNotified = nowIso();
       dirty = true;
-      await notify(repo, { type: 'sla', sev: 'crit', text: `First-call SLA breached: ${l.student} (${l.id}) – ${Math.round(el)} min without a call`, route: { page: 'lead', id: l.id }, roles: ['Counsellor', 'Centre Administrator', 'Admissions Head'], branch: l.branch, cslr: l.cslr });
+      await notify(repo, { type: 'sla', sev: 'crit', text: `First-call SLA breached: ${l.student} (${l.id}) – ${Math.round(el)} min of SLA time without a call`, route: { page: 'lead', id: l.id }, roles: ['Counsellor', 'Centre Administrator', 'Admissions Head'], branch: l.branch, cslr: l.cslr });
     }
     if (el >= cfg.sla.escMins && !l.esc) {
       l.esc = true;

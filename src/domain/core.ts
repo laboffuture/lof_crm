@@ -2,6 +2,7 @@
 // screens behave the same way.
 import { Repo, nowIso } from '../lib/db';
 import { normPhone } from '../lib/indexing';
+import { slaDue } from './biz-hours';
 import { HttpError } from '../types';
 
 export const TZ = 'Asia/Dubai';
@@ -49,7 +50,7 @@ export function calcFee(fee: any, disc: any, isNew: boolean, branch?: any) {
 }
 
 // ---------------- audit & notifications ----------------
-async function auditStmt(repo: Repo, act: string, ref: string, det: string, by?: string) {
+export async function auditStmt(repo: Repo, act: string, ref: string, det: string, by?: string) {
   const id = await repo.newId('audit');
   return repo.createStmt('audit', { id, at: nowIso(), by: by || repo.actor, act, ref, det });
 }
@@ -259,7 +260,7 @@ export async function createLead(repo: Repo, input: NewLeadInput, by = 'System',
   if (l.cslr) {
     if (needsFirstCall(l) && l.status === 'Open') {
       const tid = await repo.newId('task');
-      statements.push(await repo.createStmt('task', { id: tid, lead: id, cslr: l.cslr, due: new Date(Date.now() + cfg.sla.mins * 6e4).toISOString(), type: 'First call', status: 'Pending', remarks: 'First-call SLA task', outcome: '', next: '', test: repo.isTest || undefined }, l.branch));
+      statements.push(await repo.createStmt('task', { id: tid, lead: id, cslr: l.cslr, due: slaDue(cfg, branch, l.enq, cfg.sla.mins).toISOString(), type: 'First call', status: 'Pending', remarks: 'First-call SLA task', outcome: '', next: '', test: repo.isTest || undefined }, l.branch));
     }
   }
   if (!opts.quiet) {

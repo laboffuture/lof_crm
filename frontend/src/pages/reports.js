@@ -247,7 +247,7 @@ const REP = {
       ],
       rows,
       chart: rows.map((r) => ({ l: r[0], v: r[4] })),
-      note: 'Chart shows uncalled breaches per counsellor. SLA = ' + S.cfg.sla.mins + ' min.',
+      note: 'Chart shows uncalled breaches per counsellor. SLA = ' + S.cfg.sla.mins + ' min, counted in ' + (slaUsesBizHours() ? 'branch working days and hours' : 'clock time') + '.',
     };
   },
   r9: () => ({

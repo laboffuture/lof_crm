@@ -372,7 +372,7 @@ function seed() {
       escMins: 120,
       escTo: 'Centre Administrator, Admissions Head',
       remindMins: 30,
-      biz: 'Business-hours calendar not applied (pending business confirmation)',
+      biz: 'Branch working days and hours',
     },
     cad: {
       Hot: { h: 24, every: 2, forD: 0 },
