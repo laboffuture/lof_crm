@@ -135,23 +135,24 @@ export function stubFetch(routes: [RegExp, (req: { url: string; method: string; 
 }
 
 /** An isolated provider double. No test contacts Easebuzz or another integration. */
-export async function setupEasebuzz() {
+export async function setupEasebuzz(environment: 'prod' | 'test' = 'prod') {
   const t = await setup({
     INTEGRATION_MODE: 'auto', APP_BASE_URL: 'https://crm.example.com',
-    EASEBUZZ_ENV: 'prod', EASEBUZZ_KEY: 'fixture-easebuzz-key', EASEBUZZ_SALT: 'fixture-easebuzz-salt',
+    EASEBUZZ_ENV: environment, EASEBUZZ_KEY: 'fixture-easebuzz-key', EASEBUZZ_SALT: 'fixture-easebuzz-salt',
   });
   await t.setCfg((cfg) => {
     for (const config of Object.values(cfg.integ) as { on: boolean }[]) config.on = false;
     cfg.integ.pay.on = true;
   });
   const transactions = new Map<string, { amount: string; status: string }>();
+  const hostPrefix = environment === 'test' ? 'test' : '';
   stubFetch([
-    [/^https:\/\/pay\.easebuzz\.in\/payment\/initiateLink$/, ({ body }) => {
+    [new RegExp(`^https://${hostPrefix}pay\\.easebuzz\\.in/payment/initiateLink$`), ({ body }) => {
       const fields = new URLSearchParams(body);
       transactions.set(fields.get('txnid')!, { amount: fields.get('amount')!, status: 'pending' });
       return { json: { status: 1, data: 'fixture-hosted-checkout' } };
     }],
-    [/^https:\/\/dashboard\.easebuzz\.in\/transaction\/v2\/retrieve$/, ({ body }) => {
+    [new RegExp(`^https://${hostPrefix}dashboard\\.easebuzz\\.in/transaction/v2/retrieve$`), ({ body }) => {
       const txnid = new URLSearchParams(body).get('txnid')!;
       const transaction = transactions.get(txnid);
       return transaction ? { json: { status: true, msg: [{ ...transaction, txnid, currency: 'INR', easepayid: 'paid-' + txnid, mode: 'UPI' }] } }

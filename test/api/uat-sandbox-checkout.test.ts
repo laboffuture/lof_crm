@@ -1,16 +1,23 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { calcFee, dayKey } from '../../src/domain/core';
 import { UAT_FLOW, UAT_LMS_URL } from '../../src/domain/uat-policy';
+import { ParentIdentities } from '../../src/domain/parent-identities';
 import { easebuzzResponseHash } from '../../src/integrations/easebuzz';
 import { Repo } from '../../src/lib/db';
+import type { Change } from '../../src/sync/sync';
 import { doc, setup, stubFetch, USERS } from '../helpers/app';
 
 afterEach(() => vi.unstubAllGlobals());
 
-it.each([
-  { name: 'deployed UAT with full payment', appEnv: 'staging', endpoint: UAT_LMS_URL, allowlisted: undefined, lmsBranch: 'AW', term: 'PT1' },
+const environments = [
+  { name: 'UAT with full payment', appEnv: 'staging', endpoint: UAT_LMS_URL, allowlisted: undefined, lmsBranch: 'AW', term: 'PT1' },
   { name: 'local UAT with instalments', appEnv: 'development', endpoint: 'https://alternate.lms.test/crm_api.php', allowlisted: 'https://alternate.lms.test/crm_api.php', lmsBranch: 'TEST-CENTRE', term: 'PT3' },
-])('settles the selected CRM enrolment once using database mappings in $name', async ({ appEnv, endpoint, allowlisted, lmsBranch, term }) => {
+];
+
+it.each(environments.flatMap((env) => [
+  { ...env, studentMode: 'existing', newStudent: false },
+  { ...env, studentMode: 'new', newStudent: true },
+]))('settles the enrolment once for a $studentMode walk-in student in $name', async ({ appEnv, endpoint, allowlisted, lmsBranch, term, newStudent }) => {
   const t = await setup({
     APP_ENV: appEnv, INTEGRATION_MODE: 'auto', EASEBUZZ_ENV: 'test', LMS_URL: endpoint, LMS_UAT_URL: allowlisted,
     EASEBUZZ_KEY: 'fixture-key', EASEBUZZ_SALT: 'fixture-salt',
@@ -40,12 +47,17 @@ it.each([
     email: 'uat.student@example.com', fam: 'FAM-26-0801',
     parents: [{ name: 'UAT Parent', email: 'uat.parent@example.com', mobile: '+919876543210' }],
   };
-  await repo.create('student', student);
+  if (!newStudent) {
+    const identities = new ParentIdentities(repo);
+    expect(await identities.assign(student.parents)).toBeUndefined();
+    await repo.putMany([{ type: 'student', doc: student }], identities.statements);
+  }
   const enrollment = {
     id: 'EN-26-0801', stu: student.id, branch: branch.id, prog: fee.prog, pkg: fee.pkg, date: today,
-    term, total: calcFee(fee, null, false, branch).total, sandboxCheckout: true,
+    term, total: calcFee(fee, null, newStudent, branch).total, sandboxCheckout: true,
   };
-  const changes = [{ coll: 'enr', id: enrollment.id, op: 'upsert', doc: enrollment }];
+  const changes: Change[] = [{ coll: 'enr', id: enrollment.id, op: 'upsert', doc: enrollment }];
+  if (newStudent) changes.push({ coll: 'students', id: student.id, op: 'upsert', doc: student });
   const token = await t.login(USERS.admin);
   const register = () => t.call('PUT', '/api/v1/sync', { token, body: { changes } });
   expect((await register()).status).toBe(409);
@@ -91,10 +103,18 @@ it.each([
   const registered = await register();
   expect(registered.status, registered.text).toBe(200);
   const order = await doc(t, 'enrollment', enrollment.id);
-  expect(order).toMatchObject({ stu: student.id, paid: 0, payStatus: 'Unpaid', test: true, uatFlow: UAT_FLOW, uatCheckout: true });
+  expect(order).toMatchObject({ stu: student.id, newStu: newStudent, paid: 0, payStatus: 'Unpaid', test: true, uatFlow: UAT_FLOW, uatCheckout: true });
   expect(order).not.toHaveProperty('sandboxSource');
   expect(order).not.toHaveProperty('sandboxCheckout');
   expect(await doc(t, 'moodle_sync', order.ms)).toMatchObject({ status: 'Awaiting Payment', test: true });
+  const overlapping = await t.call('POST', '/api/v1/lms/enrolment-check', { token, body: {
+    branch: branch.id, prog: fee.prog, pkg: fee.pkg, studentId: student.id,
+  } });
+  expect(overlapping.status, overlapping.text).toBe(409);
+  expect(overlapping.body).toMatchObject({
+    error: expect.stringContaining('Credits already purchased or reserved'),
+    details: { code: 'duplicatecredit' },
+  });
   const startCheckout = (amount: number) => t.call('POST', '/api/v1/payments/links', { token, body: { enrollmentId: enrollment.id, amount } });
   const amount = order.sched[0].amt;
   const link = await startCheckout(amount);
@@ -179,6 +199,7 @@ it.each([
   })]);
   expect(lmsRequests).toEqual([expect.objectContaining({
     reference: enrollment.id, student_id: student.id, branch: lmsBranch,
+    parent_id: expect.stringMatching(newStudent ? /^TST-PAR-/ : /^PAR-/),
     items: [expect.objectContaining({ track: 'TEST-TRACK', credits: ['TEST-CREDIT'] })],
   })]);
   expect(await doc(t, 'moodle_sync', order.ms)).toMatchObject({ status: 'Success', deliveryMode: 'live', response: { inboxid: 123 } });
@@ -205,7 +226,8 @@ it.each([
     expect(await doc(t, 'enrollment', enrollment.id)).toMatchObject({ paid: enrollment.total, payStatus: 'Paid' });
     expect(lmsRequests).toHaveLength(1);
   }
-  expect(await doc(t, 'student', student.id)).toEqual(student);
+  if (newStudent) expect(await doc(t, 'student', student.id)).toMatchObject({ ...student, fam: 'FAM-' + student.id, test: true });
+  else expect(await doc(t, 'student', student.id)).toEqual(student);
   const explicitSends = [...gupshupCalls, ...enterpriseCalls];
   expect(calls.filter((call) => call.url !== endpoint && !/easebuzz\.in/.test(call.url) && !explicitSends.includes(call))).toEqual([]);
 

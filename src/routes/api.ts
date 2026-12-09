@@ -26,7 +26,7 @@ import {
   feeFor,
   notify,
   recalcEnrollment, callBlocked } from '../domain/core';
-import { instStatus, refundCalc, daysBetween, lmsEnrolPayload, lmsMissing } from '../domain/terms';
+import { instStatus, refundCalc, daysBetween, lmsEnrolPayload, lmsMissing, lmsParentDetails } from '../domain/terms';
 import {
   createPaymentLink,
   createOppPaymentLink,
@@ -39,6 +39,7 @@ import {
 } from '../domain/workflows';
 import { catalogue, LmsError, studentLookup } from '../integrations/lms';
 import { prepareLmsOrder, studentEmailKey } from '../domain/lms-orders';
+import { sandboxIdentity } from '../domain/sandbox-checkout';
 import { dispatch } from '../jobs';
 import { modeFor } from '../integrations/base';
 import { sandboxPaymentRecords, sandboxPaymentViewEnabled } from '../domain/easebuzz-payments';
@@ -1010,7 +1011,7 @@ api.get('/payments/link-list', async (c) => {
   }
   const items = (pageRows.results as any[]).map((l) => ({
     id: l.id, url: payLinkUrl(c.env, l.id), provider: l.provider, kind: l.kind || (l.opp_id ? 'opp' : 'collect'), amount: l.amount, currency: l.currency,
-    status: l.effective_status, sandbox: !!l.is_test, applyError: l.apply_error || null, student: l.student, studentId: l.student_id,
+    status: l.effective_status, sandbox: !!l.is_test || l.provider === 'easebuzz-test', applyError: l.apply_error || null, student: l.student, studentId: l.student_id,
     parent: l.parent, phone: l.phone, email: l.email, branch: l.branch, prog: l.prog, enrollment: l.enrollment, opp: l.opp, lead: l.lead,
     createdBy: l.created_by, createdAt: l.created_at, expiresAt: l.expires_at,
     sentBy: l.sent_by, sentVia: l.sent_via, sentTo: l.sent_to, sentAt: l.sent_at, sends: l.sends || 0, sendHistory: JSON.parse(l.send_history),
@@ -1085,13 +1086,18 @@ api.get('/lms/preview/:enrollmentId', async (c) => {
     e.feeId ? repo.get<{ courseId?: string }>('fee', e.feeId) : null,
   ]);
   const calls = await repo.many<any>('moodle_sync', 'ref1=?', [e.id]);
-  const frozen = calls.find((m) => m.op !== 'cancel' && m.payload)?.payload;
-  const payload =
-    frozen || lmsEnrolPayload(e, s, program, cfg.lms, { programmeCode: program?.code, courseId: fee?.courseId });
+  const call = calls.find((m) => m.op !== 'cancel' && m.payload);
+  const attempted = call && (call.requestUrl || call.response);
+  const identity = e.sandboxSource ? sandboxIdentity(e) : s;
+  const payload = call
+    ? attempted ? call.payload : { ...call.payload, ...lmsParentDetails(identity) }
+    : lmsEnrolPayload(e, identity, program, cfg.lms, { programmeCode: program?.code, courseId: fee?.courseId });
+  const missing = lmsMissing(payload);
+  if (!attempted && payload.parent_email && !payload.parent_id) missing.push('verified parent ID');
   return c.json({
     enrol: { wsfunction: 'local_lofplatform_erp_purchase', ...payload },
     cancel: { wsfunction: 'local_lofplatform_erp_cancel', reference: e.id },
-    missing: lmsMissing(payload),
+    missing,
     mode: modeFor(c.env, cfg, 'lms'),
   });
 });
@@ -1107,7 +1113,8 @@ api.post('/lms/enrolment-check', async (c) => {
     if (!canShareOppLink(c.get('perms'), c.get('user')))
       throw new HttpError(403, 'You cannot share opportunity payment links');
     const opp = await repo.get<any>('opp', opportunityId);
-    if (!opp || opp.branch !== branch) throw new HttpError(404, 'Opportunity not found');
+    if (!opp) throw new HttpError(404, 'Opportunity not found');
+    needScope(c, opp.branch);
   } else {
     need(c, 'enrollments', 'C');
   }
@@ -1145,7 +1152,8 @@ api.post('/lms/enrolment-check', async (c) => {
     );
   } catch (error) {
     if (!(error instanceof LmsError)) throw error;
-    throw new HttpError(error.retryable ? 503 : 409, error.message);
+    throw new HttpError(error.retryable ? 503 : 409, error.message,
+      error.code === 'duplicatecredit' ? { code: error.code } : undefined);
   }
   return c.json({ ok: true });
 });

@@ -6,6 +6,7 @@ import { modeFor } from '../integrations/base';
 import { lmsMissing, validLmsDate } from './terms';
 import { checkLmsCreditOverlap, LMS_CONTRACT, studentEmailKey, validateLmsCodes } from './lms-orders';
 import { UAT_BRANCH, UAT_FLOW, isUatEnrollment, uatEnvironment } from './uat-policy';
+import { ParentIdentities } from './parent-identities';
 
 export const UAT_PACKAGES = [
   { id: 'foundation-credit1', name: 'Falcon Foundation + Credit 1', credits: ['F2', 'FC1'], validUntil: '2027-03-31' },
@@ -120,7 +121,13 @@ export async function createUatEnrollment(env: Env, repo: Repo, input: any) {
       uatFlow: UAT_FLOW,
     };
   }
+  const parentIdentities = new ParentIdentities(repo);
+  if (input.mode === 'new') {
+    const problem = await parentIdentities.assign(student.parents, [], true);
+    if (problem) throw new HttpError(409, problem);
+  }
   const parent = student.parents[0];
+  if (!parent?.id) throw new HttpError(409, 'Verify the parent or guardian details before sending this enrolment to LMS.');
   const payload = {
     reference: enrollmentId,
     student_id: student.id,
@@ -131,7 +138,7 @@ export async function createUatEnrollment(env: Env, repo: Repo, input: any) {
     student_dob: student.dob,
     branch: 'AW',
     valid_until: validUntil,
-    parent_id: student.fam,
+    parent_id: parent.id,
     parent_name: parent.name,
     parent_email: parent.email,
     parent_phone: parent.mobile,
@@ -259,9 +266,12 @@ export async function createUatEnrollment(env: Env, repo: Repo, input: any) {
       );
   });
   try {
-    await repo.db.batch(stmts);
+    await repo.db.batch([...parentIdentities.statements, ...stmts]);
   } catch (err) {
     const duplicate = await repo.get<any>('enrollment', enrollmentId);
+    if (!duplicate && /UNIQUE constraint failed: parent_email_identities/.test(String(err))) {
+      throw new HttpError(409, 'This guardian was saved by another registration. Try again.');
+    }
     if (!duplicate && /duplicate LMS credit|duplicate student email/.test(String(err))) {
       throw new HttpError(409, 'The student email or one of the requested Credits is already in use. Review the student and package.');
     }

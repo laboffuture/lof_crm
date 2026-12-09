@@ -118,6 +118,7 @@ PAGES.student = (rt) => {
         'par',
         [
           { h: 'Name', f: (p) => esc(p.name) },
+          { h: 'Parent ID', f: (p) => esc(p.id || '—') },
           { h: 'Relationship', f: (p) => p.rel },
           { h: 'Mobile', f: (p) => `<span class="mono">${esc(p.mobile)}</span>` },
           { h: 'Email', f: (p) => esc(p.email) },

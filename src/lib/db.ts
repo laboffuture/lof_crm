@@ -78,12 +78,12 @@ export class Repo {
     return doc;
   }
 
-  async putMany(items: { type: string; doc: any }[]) {
-    if (!items.length) return;
+  async putMany(items: { type: string; doc: any }[], before: D1PreparedStatement[] = []) {
+    if (!items.length && !before.length) return;
     const hint: Record<string, string | null> = {};
     for (const it of items) if (it.type === 'lead') hint['lead:' + it.doc.id] = it.doc.branch;
     for (const it of items) if (it.type === 'enrollment') hint['enrollment:' + it.doc.id] = it.doc.branch;
-    const stmts: D1PreparedStatement[] = [];
+    const stmts = [...before];
     for (const it of items) stmts.push(await this.putStmt(it.type, it.doc, hint));
     await this.db.batch(stmts);
   }
