@@ -48,6 +48,7 @@ import { waNumber } from '../integrations/whatsapp';
 import { receiptPage } from './receipt';
 import { loadBillingDoc, invoicePdf, receiptPdf, docFileNames } from '../domain/billing-docs';
 import { importLeads, IMPORT_MAX } from '../domain/lead-import';
+import { exportLeads, bulkUpdateLeads, EXPORT_MAX, UPDATE_MAX } from '../domain/lead-bulk-update';
 
 export const api = new Hono<AppEnv>();
 api.use('*', requireAuth);
@@ -249,6 +250,38 @@ api.post('/leads/import', async (c) => {
       r.queuedComms.map((id) => ({ kind: 'send_comm' as const, id })),
     );
   return c.json({ results: r.results, summary: r.summary });
+});
+
+// Export and bulk update of existing leads – System Administrator only (the export holds parents' personal data and
+// the upload changes leads in every branch). The Lead ID in each row is the lead's database key.
+const onlySysAdmin = (c: any) => {
+  if (c.get('user').role !== 'System Administrator') throw new HttpError(403, 'Only a System Administrator can export or bulk-update leads');
+};
+api.post('/leads/export', async (c) => {
+  onlySysAdmin(c);
+  const body = await c.req.json<{ ids?: unknown }>().catch(() => ({}) as any);
+  const ids = Array.isArray(body.ids) ? [...new Set(body.ids.map((x: unknown) => String(x)).filter(Boolean))] as string[] : [];
+  if (!ids.length) throw new HttpError(400, 'No leads to export');
+  if (ids.length > EXPORT_MAX) throw new HttpError(413, `At most ${EXPORT_MAX} leads per export – narrow the filters`);
+  const rows = await exportLeads(c.get('repo'), ids);
+  await addAudit(c.get('repo'), 'Leads exported', 'Export', `${rows.length} leads exported to Excel`, c.get('user').name);
+  return c.json({ rows });
+});
+api.post('/leads/bulk-update', async (c) => {
+  onlySysAdmin(c);
+  const raw = await c.req.text();
+  if (raw.length > 10_000_000) throw new HttpError(413, 'The file is too large');
+  let body: any;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    throw new HttpError(400, 'Invalid JSON body');
+  }
+  const rows = Array.isArray(body?.rows) ? body.rows : null;
+  if (!rows || !rows.length) throw new HttpError(400, 'The sheet has no rows');
+  if (rows.length > UPDATE_MAX) throw new HttpError(413, `At most ${UPDATE_MAX} leads per file – split the sheet`);
+  const r = await bulkUpdateLeads(c.get('repo'), c.get('user'), rows, { dryRun: body.dryRun !== false });
+  return c.json(r);
 });
 
 api.post('/leads', async (c) => {

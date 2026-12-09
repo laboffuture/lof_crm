@@ -57,6 +57,41 @@ var IMP_COLS = [
   ['em', 'E-mail consent', ['emailconsent', 'emailoptin']],
   ['ph', 'Phone call consent', ['phonecallconsent', 'callconsent', 'phoneconsent', 'calloptin']],
 ];
+// Bulk update (System Administrator): a sheet from Leads → Export has these as well. The Lead ID is the database key;
+// read-only columns are recognised so they are not reported as unknown, and are never sent.
+var UPD_COLS = [
+  ['id', 'Lead ID', ['leadid', 'id', 'leadno', 'leadnumber']],
+  ['lostReason', 'Lost reason', ['lostreason']],
+  ['check', 'CRM check (do not edit)', ['crmcheckdonotedit', 'crmcheck']],
+  ['_ro', '', ['receivedonreadonly', 'branchreadonly', 'sourcereadonly', 'stagereadonly', 'statusreadonly', 'lastupdatedincrmreadonly']],
+];
+var EXP_COLS = [
+  ['enq', 'Received on (read-only)'],
+  ['id', 'Lead ID'],
+  ['student', 'Student name'],
+  ['parent', 'Parent name'],
+  ['phone', 'Mobile'],
+  ['email', 'E-mail'],
+  ['branch', 'Branch (read-only)'],
+  ['prog', 'Programme'],
+  ['cat', 'Category'],
+  ['lostReason', 'Lost reason'],
+  ['dob', 'Date of birth'],
+  ['school', 'School'],
+  ['grade', 'Grade'],
+  ['curr', 'Curriculum'],
+  ['src', 'Source (read-only)'],
+  ['camp', 'Campaign'],
+  ['cslr', 'Counsellor'],
+  ['notes', 'Notes'],
+  ['wa', 'WhatsApp consent'],
+  ['em', 'E-mail consent'],
+  ['ph', 'Phone call consent'],
+  ['stage', 'Stage (read-only)'],
+  ['status', 'Status (read-only)'],
+  ['updated', 'Last updated in CRM (read-only)'],
+  ['check', 'CRM check (do not edit)'],
+];
 var hdrKey = function (h) {
   return String(h == null ? '' : h)
     .toLowerCase()
@@ -228,13 +263,16 @@ function sheetToLeads(rows) {
     unknown = [];
   head.forEach(function (h, i) {
     if (!h) return;
-    var col = IMP_COLS.filter(function (c) {
+    var col = IMP_COLS.concat(UPD_COLS).filter(function (c) {
       return c[2].indexOf(h) >= 0;
     })[0];
+    if (col && col[0] === '_ro') return;
     if (col && map[col[0]] === undefined) map[col[0]] = i;
     else unknown.push(rows[0].cells[i]);
   });
-  var missing = ['enq', 'student', 'parent', 'phone'].filter(function (k) {
+  var update = map.id !== undefined;
+  if (update) delete map.enq; // Received on never changes through a bulk update
+  var missing = (update ? [] : ['enq', 'student', 'parent', 'phone']).filter(function (k) {
     return map[k] === undefined;
   });
   if (missing.length)
@@ -269,7 +307,7 @@ function sheetToLeads(rows) {
     }
     return o;
   });
-  return { leads: leads, unknown: unknown };
+  return { leads: leads, unknown: unknown, update: update };
 }
 
 // --- .xlsx template (stored zip, no compression)
@@ -529,9 +567,64 @@ ACT.openLeadImport = function () {
   impState();
   openModal('leadImport', { step: 'pick' });
 };
+// Bulk update view: what will change per lead (check), then what was updated (done)
+function impUpdateView(st, done) {
+  var res = st.res || { results: [], summary: {} },
+    s = res.summary;
+  var ord = { error: 0, conflict: 1, ready: 2, updated: 3, same: 4 };
+  var show = res.results
+    .filter(function (r) {
+      return !done || r.status !== 'updated';
+    })
+    .sort(function (a, b) {
+      return ord[a.status] - ord[b.status] || a.row - b.row;
+    });
+  var badge = function (r) {
+    var k = {
+      ready: ['Will update', 'ok'],
+      updated: ['Updated', 'ok'],
+      same: ['No changes', ''],
+      conflict: ['Changed in CRM since export', 'warn'],
+      error: ['Error', 'crit'],
+    }[r.status] || [r.status, ''];
+    return bdg(k[0], k[1]) + '<div class="muted xs" style="margin-top:4px">' + (r.changes ? r.changes.map(esc).join('<br>') : esc(r.message)) + '</div>';
+  };
+  var tbl = show.length
+    ? '<div style="max-height:52vh;overflow:auto;border:1px solid var(--line);border-radius:8px"><table class="tbl"><thead><tr><th>Row</th><th>Lead ID</th><th>Student</th><th>Changes / check</th></tr></thead><tbody>' +
+      show
+        .map(function (r) {
+          return (
+            '<tr><td class="mono">' + r.row + '</td><td class="mono">' + esc(r.id || '—') + '</td><td>' + esc(r.student) + '</td><td>' + badge(r) + '</td></tr>'
+          );
+        })
+        .join('') +
+      '</tbody></table></div>'
+    : '';
+  var head = done
+    ? '<div class="banner" style="background:var(--ok-bg);color:var(--ok);display:block;margin-bottom:12px"><b>' +
+      s.updated + ' lead' + (s.updated === 1 ? '' : 's') + ' updated</b> from ' + esc(st.file) + '.' +
+      (show.length ? ' The rows below were not updated.' : '') + '</div>'
+    : '<p class="sm" style="margin-top:0"><b>' + esc(st.file) + '</b> (bulk update): ' + s.total + ' row' + (s.total === 1 ? '' : 's') +
+      ' – <b>' + s.ready + ' will be updated</b>' +
+      (s.same ? ', ' + s.same + ' unchanged' : '') +
+      (s.conflicts ? ', <b style="color:var(--warn)">' + s.conflicts + ' changed in the CRM since the export</b> (skipped – export again)' : '') +
+      (s.errors ? ', <b style="color:var(--crit)">' + s.errors + ' with errors</b> (skipped)' : '') +
+      '. Nothing has been saved yet; only the changed cells will be.</p>';
+  return {
+    title: done ? 'Bulk update finished' : 'Check the changes before updating',
+    size: 'lg',
+    body: head + tbl,
+    foot: done
+      ? '<button class="btn" data-act="impReport">' + ic('download') + ' Download results (Excel)</button><button class="btn primary" data-act="impClose">Close</button>'
+      : '<button class="btn" data-act="impBack">Back</button><button class="btn" data-act="impReport">' + ic('download') +
+        ' Download check (Excel)</button><button class="btn primary" data-act="impGo"' + (s.ready ? '' : ' disabled') +
+        '>Update ' + s.ready + ' lead' + (s.ready === 1 ? '' : 's') + '</button>',
+  };
+}
 MODALS.leadImport = function (m) {
   var st = impState(),
     o = st.opts;
+  if (st.mode === 'update' && (m.step === 'check' || m.step === 'done')) return impUpdateView(st, m.step === 'done');
   var sel = function (k, label, v, opts, blank) {
     return (
       '<div class="f"><label for="imp_' +
@@ -670,6 +763,9 @@ MODALS.leadImport = function (m) {
     size: 'lg',
     body:
       '<p class="sm" style="margin-top:0">Upload an Excel (<b>.xlsx</b>) or <b>CSV</b> file with one lead per row – up to 2000 at a time. <b>Student name</b>, <b>Parent name</b> and <b>Mobile</b> are required. Every row is checked first; nothing is created until you confirm.</p>' +
+      (isSysAdminImp()
+        ? '<p class="muted xs" style="margin-top:0">To <b>update existing leads</b> in bulk: use <b>Export</b> on the Leads list, change the cells, and upload that file here – it is recognised by its Lead ID column. Only the changed cells are saved.</p>'
+        : '') +
       '<p><button class="btn" data-act="impTemplate">' +
       ic('download') +
       ' Download Excel template</button></p>' +
@@ -718,6 +814,9 @@ CHG.impFile = function (el) {
       if (!x.leads.length) throw new Error('The sheet has column names but no leads below them');
       if (x.leads.length > 2000)
         throw new Error('The sheet has ' + x.leads.length + ' rows – at most 2000 per file, split it');
+      if (x.update && !isSysAdminImp())
+        throw new Error('This file has a Lead ID column (bulk update) – only a System Administrator can update leads in bulk');
+      st.mode = x.update ? 'update' : 'import';
       st.leads = x.leads;
       st.unknown = x.unknown;
       st.file = f.name;
@@ -728,9 +827,17 @@ CHG.impFile = function (el) {
       toast(e.message || 'The file could not be read', 'err');
     });
 };
+var isSysAdminImp = function () {
+  var u = typeof me === 'function' ? me() : null;
+  return !!u && u.role === 'System Administrator';
+};
+var impUrl = function () {
+  return impState().mode === 'update' ? '/leads/bulk-update' : '/leads/import';
+};
 function impBody(dry) {
   var st = impState(),
     o = st.opts;
+  if (st.mode === 'update') return { rows: st.leads, dryRun: dry };
   return {
     rows: st.leads,
     defaults: { branch: o.branch, prog: o.prog, src: o.src, cat: o.cat },
@@ -742,7 +849,7 @@ function impBody(dry) {
 ACT.impCheck = function () {
   var st = impState();
   if (!st.leads) return;
-  req('POST', '/leads/import', impBody(true))
+  req('POST', impUrl(), impBody(true))
     .then(function (r) {
       st.res = r;
       st.done = false;
@@ -760,9 +867,9 @@ ACT.impGo = function () {
     btn = document.querySelector('[data-act="impGo"]');
   if (btn) {
     btn.disabled = true;
-    btn.textContent = 'Importing…';
+    btn.textContent = st.mode === 'update' ? 'Updating…' : 'Importing…';
   }
-  req('POST', '/leads/import', impBody(false))
+  req('POST', impUrl(), impBody(false))
     .then(function (r) {
       st.res = r;
       st.done = true;
@@ -951,12 +1058,116 @@ window.lofImportReport = function (st, done) {
     },
   ]);
 };
+/** Bulk update report: summary, the leads updated (or to be updated) with their changes, and the rows not updated. */
+window.lofUpdateReport = function (st, done) {
+  var res = (st.res && st.res.results) || [],
+    s = (st.res && st.res.summary) || {};
+  var okStatus = done ? 'updated' : 'ready';
+  var ok = res.filter(function (r) {
+      return r.status === okStatus;
+    }),
+    bad = res.filter(function (r) {
+      return r.status === 'error' || r.status === 'conflict';
+    });
+  var lbl = { error: 'Error', conflict: 'Changed in CRM since export' };
+  return xlsxBook([
+    {
+      name: 'Summary',
+      rows: [
+        ['Lead bulk update ' + (done ? 'results' : 'check')],
+        ['File', st.file || ''],
+        [done ? 'Updated on' : 'Checked on', new Date().toLocaleString('en-GB')],
+        [],
+        ['Rows in the sheet', String(res.length)],
+        [done ? 'Leads updated' : 'Leads to be updated', String(ok.length)],
+        ['Unchanged (left as is)', String(s.same || 0)],
+        ['Changed in the CRM since the export (skipped)', String(s.conflicts || 0)],
+        ['With errors (skipped)', String(s.errors || 0)],
+      ],
+      widths: [50, 40],
+    },
+    {
+      name: (done ? 'Updated (' : 'To update (') + ok.length + ')',
+      rows: [['Row', 'Lead ID', 'Student', 'Changes']].concat(
+        ok.map(function (r) {
+          return [r.row, r.id, r.student, (r.changes || []).join('; ')];
+        }),
+      ),
+      widths: [8, 16, 26, 110],
+    },
+    {
+      name: 'Not updated (' + bad.length + ')',
+      rows: [['Row', 'Lead ID', 'Student', 'Result', 'Reason']].concat(
+        bad.map(function (r) {
+          return [r.row, r.id || '', r.student, lbl[r.status] || r.status, r.message];
+        }),
+      ),
+      widths: [8, 16, 26, 28, 90],
+    },
+  ]);
+};
 ACT.impReport = function () {
   var st = impState();
   if (!st.res) return;
   var done = !!st.done,
     base = String(st.file || 'leads').replace(/\.(xlsx|csv)$/i, '');
+  if (st.mode === 'update')
+    return saveBlob(window.lofUpdateReport(st, done), base + (done ? ' - update results.xlsx' : ' - update check.xlsx'));
   saveBlob(window.lofImportReport(st, done), base + (done ? ' - import results.xlsx' : ' - import check.xlsx'));
+};
+// Leads → Export (System Administrator): the leads in the current filtered view, Lead ID in column 2. Edit the cells
+// and upload the same file through Import leads to update them (bulk update).
+ACT.leadExport = function () {
+  if (!isSysAdminImp()) return toast('Only a System Administrator can export leads', 'err');
+  var ids = (typeof filteredLeads === 'function' ? filteredLeads() : []).map(function (l) {
+    return l.id;
+  });
+  if (!ids.length) return toast('No leads in the current view to export', 'err');
+  toast('Preparing ' + ids.length + ' lead' + (ids.length === 1 ? '' : 's') + '…', 'ok');
+  req('POST', '/leads/export', { ids: ids })
+    .then(function (r) {
+      var rows = [
+        EXP_COLS.map(function (c) {
+          return c[1];
+        }),
+      ].concat(
+        r.rows.map(function (x) {
+          return EXP_COLS.map(function (c) {
+            return x[c[0]] == null ? '' : String(x[c[0]]);
+          });
+        }),
+      );
+      var notes = [
+        ['How to update leads in bulk'],
+        ['1. Change the cells you want on the Leads sheet. Do not change the Lead ID (column B) or the CRM check column.'],
+        ['2. Columns marked (read-only) are not changed by the upload – branch transfers, stage and status stay in the CRM.'],
+        ['3. An empty cell leaves the value as it is. To clear an optional field (e-mail, programme, school, notes …) write -'],
+        ['4. Upload the file through Leads → Import leads. Every row is checked first; nothing is saved until you confirm.'],
+        ['5. Rows changed in the CRM after this export are skipped – export again for those.'],
+        ['Category: New, Hot, Warm, Cold, No Response or Lost Lead (Lost Lead needs a Lost reason). Consents: Yes or No.'],
+      ];
+      var t = new Date(),
+        p2 = function (n) {
+          return String(n).padStart(2, '0');
+        };
+      saveBlob(
+        xlsxBook([
+          {
+            name: 'Leads',
+            rows: rows,
+            widths: EXP_COLS.map(function (c) {
+              return Math.max(12, Math.min(40, c[1].length + 4));
+            }),
+          },
+          { name: 'How to update', rows: notes, widths: [120] },
+        ]),
+        'leads-export-' + t.getFullYear() + p2(t.getMonth() + 1) + p2(t.getDate()) + '-' + p2(t.getHours()) + p2(t.getMinutes()) + '.xlsx',
+      );
+      toast(r.rows.length + ' leads exported', 'ok');
+    })
+    .catch(function (e) {
+      toast(e.message, 'err');
+    });
 };
 var _leadsImp = PAGES.leads;
 PAGES.leads = function (rt) {
@@ -964,7 +1175,8 @@ PAGES.leads = function (rt) {
   return can('leads', 'C')
     ? h.replace(
         '<button class="btn primary" data-act="openNewLead">',
-        '<button class="btn" data-act="openLeadImport">' +
+        (isSysAdminImp() ? '<button class="btn" data-act="leadExport">' + ic('download') + ' Export</button>' : '') +
+          '<button class="btn" data-act="openLeadImport">' +
           ic('list') +
           ' Import leads</button><button class="btn primary" data-act="openNewLead">',
       )
