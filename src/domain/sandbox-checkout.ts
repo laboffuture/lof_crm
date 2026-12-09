@@ -19,7 +19,7 @@ export function sandboxIdentity(order: any) {
     mobile: '+12025550131',
     dob: '2014-05-14',
     fam: 'TST-FAM-SANDBOX-' + key,
-    parents: [{ name: 'Sandbox Parent', email: 'sandbox.parent.' + key + '@example.com', mobile: '+12025550132' }],
+    parents: [{ id: 'TST-PAR-SANDBOX-' + key, name: 'Sandbox Parent', email: 'sandbox.parent.' + key + '@example.com', mobile: '+12025550132' }],
   };
 }
 

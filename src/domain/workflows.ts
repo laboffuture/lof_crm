@@ -5,7 +5,7 @@ import { applySync, type Change } from '../sync/sync';
 import { loadUser } from '../lib/auth';
 import { modeFor, enabledInConfig, writeLog } from '../integrations/base';
 import * as lms from '../integrations/lms';
-import { lmsEnrolPayload } from './terms';
+import { lmsEnrolPayload, lmsParentDetails } from './terms';
 import * as wa from '../integrations/whatsapp';
 import { gupshupTemplateIds, sendGupshupTemplate } from '../integrations/gupshup';
 import * as erp from '../integrations/erpnext';
@@ -62,6 +62,7 @@ export async function processSync(env: Env, repo: Repo, syncId: string, options:
   const claim = await env.DB.prepare("UPDATE docs SET status='Processing', data=json_set(data,'$.status','Processing','$.processingAt',?) WHERE type='moodle_sync' AND id=? AND status NOT IN ('Processing','Success','Closed','Warnings')" + queuedOnly + activeOrder)
     .bind(nowIso(), m.id).run();
   if (!claim.meta.changes) return repo.get<any>('moodle_sync', m.id);
+  const neverAttempted = !m.requestUrl && !m.response;
   m.status = 'Processing'; m.processingAt = nowIso();
   m.attempts = (m.attempts || 0) + 1;
   delete m.lastErrorCode;
@@ -97,7 +98,11 @@ export async function processSync(env: Env, repo: Repo, syncId: string, options:
           e.feeId ? repo.get<{ courseId?: string }>('fee', e.feeId) : null,
         ]);
         payload = lmsEnrolPayload(e, identity, program, cfg.lms, { programmeCode: program?.code, courseId: fee?.courseId });
+      } else if (neverAttempted) {
+        payload = { ...payload, ...lmsParentDetails(identity) };
       }
+      if ((!m.payload || neverAttempted) && payload.parent_email && !payload.parent_id)
+        throw new lms.LmsError('Verify the parent or guardian on the student profile before sending this enrolment to LMS.', false, 'localvalidation');
       const problems = lmsPayloadProblems(payload, e, identity);
       if (problems.length) throw new lms.LmsError('Not sent – missing or invalid ' + problems.join(', '), false, 'localvalidation');
       if (lc.mode === 'live' && !m.payload) {
@@ -404,7 +409,7 @@ async function makeLink(env: Env, repo: Repo, a: {
   const r = await easebuzzCreate({ env, mode, isTest: a.sandbox }, input);
   const savedProvider = a.sandbox ? 'easebuzz-test' : provider;
   await env.DB.prepare('INSERT INTO payment_links (id,provider,provider_ref,enrollment_id,amount,currency,url,status,created_by,is_test,opp_id,draft,draft_by,expires_at,kind,created_by_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-    .bind(linkId, savedProvider, r.providerRef, a.enrollmentId, a.amount, a.currency, r.url, 'created', a.createdBy, a.sandbox ? 1 : 0, a.oppId ?? null, a.draft ?? null, a.draftBy ?? null, expiresAt, a.kind, a.createdById ?? null).run();
+    .bind(linkId, savedProvider, r.providerRef, a.enrollmentId, a.amount, a.currency, r.url, 'created', a.createdBy, repo.isTest ? 1 : 0, a.oppId ?? null, a.draft ?? null, a.draftBy ?? null, expiresAt, a.kind, a.createdById ?? null).run();
   await addAudit(repo, 'Payment link created', linkId, `${money(a.amount, a.currency)} via ${provider} for ${a.oppId || a.enrollmentId}`, a.createdBy);
   return { id: linkId, provider, mode, sandbox: a.sandbox, url: payLinkUrl(env, linkId), providerRef: r.providerRef, amount: a.amount, currency: a.currency, enrollmentId: a.enrollmentId, expiresAt };
 }
@@ -484,7 +489,7 @@ export async function createOppPaymentLink(env: Env, repo: Repo, user: User, per
   const programs = await repo.many<any>('program');
   // One open link per opportunity: a new one replaces the previous (a payment on an older link still enrols only once)
   const link = await makeLink(env, repo, {
-    amount: amt, currency: e.cur, enrollmentId: e.id, sandbox: false, createdBy: user.name, createdById: user.id, oppId, draft: JSON.stringify(draft), draftBy: user.id, kind: 'opp',
+    amount: amt, currency: e.cur, enrollmentId: e.id, sandbox: easebuzzEnvironment(env) === 'test', createdBy: user.name, createdById: user.id, oppId, draft: JSON.stringify(draft), draftBy: user.id, kind: 'opp',
     description: `Lab of Future – ${(programs.find((p) => p.id === e.prog) || { name: e.prog }).name} – ${stu ? `${stu.first} ${stu.last}` : opp.student} (${oppId})`,
     customer: { name: parent.name || lead?.parent || opp.parent || opp.student, email: parent.email || lead?.email, phone: parent.mobile || lead?.phone },
   });

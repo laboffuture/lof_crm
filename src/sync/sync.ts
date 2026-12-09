@@ -29,6 +29,7 @@ import { checkMailAuto } from '../domain/mail-send';
 import { activatePaidLms, LMS_CONTRACT, prepareLmsOrder, studentEmailKey } from '../domain/lms-orders';
 import { LmsError } from '../integrations/lms';
 import { isUatTestFee, uatCheckoutBranches, UAT_FEE_ID, UAT_FLOW } from '../domain/uat-policy';
+import { ParentIdentities } from '../domain/parent-identities';
 
 export interface Change { coll: string; id: string; op: 'upsert' | 'delete'; doc?: any; base?: any }
 export interface SettingChange { key: string; doc: any }
@@ -71,13 +72,14 @@ const QUIET_KEYS = ['last', 'nextFU', 'events', 'assign', 'hist', 'comm'];
 const WRITE_ORDER = ['branch', 'program', 'fee', 'discount', 'staff', 'lead', 'opp', 'approval', 'student', 'enrollment', 'payment', 'moodle_sync', 'refund', 'task', 'call', 'comm', 'notification', 'audit'];
 
 /** opts.dryRun: run every check and return the records that would be written, without saving anything. */
-export async function applySync(env: Env, repo: Repo, user: User, perms: any, changes: Change[], settings: SettingChange[] = [], opts: { dryRun?: boolean } = {}) {
+export async function applySync(env: Env, repo: Repo, user: User, perms: any, changes: Change[], settings: SettingChange[] = [], opts: { dryRun?: boolean; retriedParentIdentity?: boolean } = {}) {
   const P = (res: string, cap: string) => can(perms, user, res, cap);
   const inScope = (b: unknown) => typeof b === 'string' && user.scope.includes(b);
   const rejected: Rejection[] = [];
   const reject = (c: { coll: string; id: string }, reason: string) => rejected.push({ coll: c.coll, id: c.id, reason });
   const notices: string[] = [];
   const jobs: Job[] = [];
+  const parentIdentities = new ParentIdentities(repo);
   const writes: { type: string; doc: any; coll: string }[] = [];
   const postPaymentsFor = new Set<string>();
   const receiptFor: any[] = [];
@@ -530,6 +532,7 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
           if (!inScope(d.branch)) { reject(c, 'Student is outside your branch access'); break; }
           if (!Array.isArray(d.parents) || !d.parents.length || !/^\S+@\S+\.\S+$/.test(String(d.parents[0].email || ''))) { reject(c, 'A parent with a valid e-mail is required'); break; }
           d.moodle = null;
+          d.fam = 'FAM-' + d.id;
           d.reg = today;
           if (d.mobile && !/^\+?[\d\s()-]{7,20}$/.test(String(d.mobile))) { reject(c, 'Student mobile is not valid'); break; }
           d.mobile = str(d.mobile, 20);
@@ -561,6 +564,10 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
              writes.some((w) => w.type === 'student' && studentEmailKey(w.doc.email) === email))) {
             reject(c, 'This student email already belongs to a CRM profile. Use Existing student to select that profile.'); break;
           }
+        }
+        if (!o || keys.includes('parents')) {
+          const problem = await parentIdentities.assign(d.parents, o?.parents || [], repo.isTest || !!d.test);
+          if (problem) { reject(c, problem); break; }
         }
         // Messages: only the server-built welcome e-mail is sent, to the parent address on record
         const prevLen = o?.comm?.length || 0;
@@ -884,8 +891,13 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
   const extraDocs: { coll: string; doc: any }[] = [];
   const puts = writes.filter((w) => !w.doc.__delete).sort((a, b) => WRITE_ORDER.indexOf(a.type) - WRITE_ORDER.indexOf(b.type));
   try {
-    await repo.putMany(puts.map((w) => ({ type: w.type, doc: w.doc })));
+    await repo.putMany(puts.map((w) => ({ type: w.type, doc: w.doc })), parentIdentities.statements);
   } catch (e: any) {
+    if (/UNIQUE constraint failed: parent_email_identities/.test(String(e?.message))) {
+      if (!opts.retriedParentIdentity)
+        return applySync(env, repo, user, perms, changes, settings, { ...opts, retriedParentIdentity: true });
+      return { ok: false as const, rejected: [{ coll: 'students', id: '', reason: 'This guardian was saved by another registration. Reload and try again.' }] };
+    }
     if (/duplicate student email/.test(String(e?.message))) return { ok: false as const, rejected: [{ coll: 'students', id: '', reason: 'This student email already belongs to a CRM profile. Use Existing student to select that profile.' }] };
     if (/duplicate LMS credit/.test(String(e?.message))) return { ok: false as const, rejected: [{ coll: 'enr', id: '', reason: 'This student already has one or more Credits in this package reserved or purchased. Select a different package.' }] };
     if (/overpayment/.test(String(e?.message))) return { ok: false as const, rejected: [{ coll: 'pay', id: '', reason: 'Payment exceeds the outstanding balance (another payment was just recorded)' }] };

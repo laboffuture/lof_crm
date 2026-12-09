@@ -16,13 +16,13 @@ async function openOpp(stage: string) {
   return o;
 }
 
-/** The changes the enrolment form produces for a new student on this opportunity (as the screen sends them). */
-async function linkForm(o: any, term: string, n = 701) {
+/** The changes the enrolment form produces for this opportunity. */
+async function linkForm(o: any, term: string, n = 701, existingStudent?: { id: string }, selection: { branch: string; prog: string; pkg: string } = o) {
   const fees = (await t.sql<any>("SELECT data FROM docs WHERE type='fee'")).map((r) => JSON.parse(r.data));
-  const fee = feeFor(fees, o.prog, o.branch, o.pkg, today());
-  const c = calcFee(fee, null, true);
-  const s = { id: `LOF-26-000${n}`, first: 'Tara', last: 'Joseph', dob: '2014-02-02', branch: o.branch, fam: `FAM-26-0${n}`, parents: [{ name: 'Joe Joseph', rel: 'Father', email: 'joe@example.com', mobile: '+971 50 111 3333' }], status: 'Active', comm: [] };
-  const e = { id: `EN-26-0${n}`, stu: s.id, prog: o.prog, branch: o.branch, pkg: fee.pkg, date: today(), status: 'Active', cur: fee.cur, total: c.total, discInfo: null, term, opp: o.id };
+  const fee = feeFor(fees, selection.prog, selection.branch, selection.pkg, today());
+  const c = calcFee(fee, null, !existingStudent, await doc(t, 'branch', selection.branch));
+  const s = existingStudent || { id: `LOF-26-000${n}`, first: 'Tara', last: 'Joseph', dob: '2014-02-02', branch: selection.branch, fam: `FAM-26-0${n}`, parents: [{ name: 'Joe Joseph', rel: 'Father', email: 'joe@example.com', mobile: '+971 50 111 3333' }], status: 'Active', comm: [] };
+  const e = { id: `EN-26-0${n}`, stu: s.id, prog: selection.prog, branch: selection.branch, pkg: fee.pkg, date: today(), status: 'Active', cur: fee.cur, total: c.total, discInfo: null, term, opp: o.id };
   const m = { id: `MS-${n}`, enr: e.id, stu: s.id, op: 'enrol' };
   const od = { ...o, stage: 'Enrolled', stu: s.id, next: '', decision: 'Accepted', hist: [...(o.hist || []), { at: new Date().toISOString(), by: 'Priya', text: `Enrolled – ${s.id} / ${e.id}` }] };
   const lead = JSON.parse((await t.sql<any>("SELECT data FROM docs WHERE type='lead' AND id=?", o.lead))[0].data);
@@ -30,7 +30,7 @@ async function linkForm(o: any, term: string, n = 701) {
   const changes = [
     { coll: 'leads', id: lead.id, op: 'upsert', doc: ld, base: lead },
     { coll: 'opps', id: o.id, op: 'upsert', doc: od, base: o },
-    { coll: 'students', id: s.id, op: 'upsert', doc: s },
+    ...(existingStudent ? [] : [{ coll: 'students', id: s.id, op: 'upsert', doc: s }]),
     { coll: 'enr', id: e.id, op: 'upsert', doc: e },
     { coll: 'ms', id: m.id, op: 'upsert', doc: m },
   ];
@@ -38,6 +38,10 @@ async function linkForm(o: any, term: string, n = 701) {
 }
 const share = async (email: string, oppId: string, body: any) => t.call('POST', `/api/v1/opps/${oppId}/payment-link`, { token: await t.login(email), body });
 const pay = (linkId: string) => t.pay(linkId);
+const preflight = async (email: string, o: any, student: { studentId: string } | { student: unknown }, selection = o) =>
+  t.call('POST', '/api/v1/lms/enrolment-check', {
+    token: await t.login(email), body: { branch: selection.branch, prog: selection.prog, pkg: selection.pkg, opportunityId: o.id, ...student },
+  });
 
 describe('payment link from an opportunity', () => {
   it('at the 30% stage: shares the first instalment, enrols nobody until the parent pays, then enrols once', async () => {
@@ -84,6 +88,106 @@ describe('payment link from an opportunity', () => {
     await pay(r.body.id);
     expect(await doc(t, 'enrollment', f.e.id)).toMatchObject({ payStatus: 'Paid', status: 'Active' });
     expect((await doc(t, 'opp', o.id)).stage).toBe('Enrolled');
+  });
+
+  it('confirms an Easebuzz sandbox payment for a linked opportunity on UAT', async () => {
+    t = await setupEasebuzz('test');
+    t.env.APP_ENV = 'staging';
+    await useInrFixtures(t, 'KRM');
+    const o = await openOpp('Opportunity');
+    const f = await linkForm(o, 'PT1');
+    const checked = await preflight(USERS.priya, o, { student: f.s });
+    expect(checked.status, checked.text).toBe(200);
+    const r = await share(USERS.priya, o.id, { changes: f.changes });
+    expect(r.status).toBe(201);
+    expect(r.body).toMatchObject({ opp: o.id, sandbox: true });
+    expect(await doc(t, 'enrollment', f.e.id)).toBeNull();
+
+    const result = await pay(r.body.id);
+    expect(result.status).toBe(200);
+    expect(result.body.status).toBe('paid');
+    expect(await doc(t, 'enrollment', f.e.id)).toMatchObject({ opp: o.id, payStatus: 'Paid' });
+    const student = await doc(t, 'student', f.s.id);
+    expect(student.parents[0].id).toMatch(/^PAR-/);
+    expect(student.parents[0].id).not.toBe(student.fam);
+    const preview = await t.call('GET', '/api/v1/lms/preview/' + f.e.id, { token: await t.login(USERS.admin) });
+    expect(preview.body.enrol.parent_id).toBe(student.parents[0].id);
+    expect((await doc(t, 'opp', o.id)).stage).toBe('Enrolled');
+  });
+
+  it('reuses the existing student ID without charging registration when paying from an opportunity', async () => {
+    t = await setupEasebuzz('test');
+    await useInrFixtures(t, 'KRM');
+    const o = await openOpp('Admission Decision');
+    const [{ data }] = await t.sql<{ data: string }>("SELECT data FROM docs WHERE type='student' AND branch=? AND status='Active' LIMIT 1", o.branch);
+    const student = JSON.parse(data);
+    const f = await linkForm(o, 'PT3', 704, student);
+    const countStudents = async () => (await t.sql("SELECT id FROM docs WHERE type='student'")).length;
+    const before = await countStudents();
+    const checked = await preflight(USERS.hassan, o, { studentId: student.id });
+    expect(checked.status, checked.text).toBe(200);
+    const r = await share(USERS.hassan, o.id, { changes: f.changes });
+    expect(r.status, r.text).toBe(201);
+    expect(await doc(t, 'enrollment', f.e.id)).toBeNull();
+
+    expect((await pay(r.body.id)).body).toMatchObject({ status: 'paid' });
+    expect(await doc(t, 'enrollment', f.e.id)).toMatchObject({ stu: student.id, opp: o.id, newStu: false, reg: 0, payStatus: 'Partially paid' });
+    expect(await doc(t, 'student', student.id)).toEqual(student);
+    expect(await countStudents()).toBe(before);
+  });
+
+  it('allows an admin to enrol at a different branch through a payment link when both branches are in scope', async () => {
+    t = await setupEasebuzz('test');
+    const o = await openOpp('Opportunity');
+    const selection = { branch: 'BLR', prog: 'ROB', pkg: 'Term (24 sessions)' };
+    const f = await linkForm(o, 'PT1', 705, undefined, selection);
+    const student = { student: f.s };
+    expect((await preflight(USERS.hassan, o, student, selection)).status).toBe(403);
+    expect((await preflight(USERS.fatima, o, student, { ...selection, branch: 'SPC' })).status).toBe(403);
+    const checked = await preflight(USERS.admin, o, student, selection);
+    expect(checked.status, checked.text).toBe(200);
+
+    const link = await share(USERS.admin, o.id, { changes: f.changes });
+    expect(link.status, link.text).toBe(201);
+    expect(link.body).toMatchObject({ amount: f.total, sandbox: true });
+    expect((await pay(link.body.id)).body).toMatchObject({ status: 'paid' });
+    expect(await doc(t, 'enrollment', f.e.id)).toMatchObject({ ...selection, opp: o.id, payStatus: 'Paid' });
+    expect(await doc(t, 'opp', o.id)).toMatchObject({ branch: o.branch, prog: o.prog, stage: 'Enrolled' });
+  });
+
+  it('takes a newly created lead through conversion, checkout and enrolment', async () => {
+    t = await setupEasebuzz('test');
+    await useInrFixtures(t, 'KRM');
+    const sample = await openOpp('Opportunity');
+    const token = await t.login(USERS.hassan);
+    const response = await t.call('POST', '/api/v1/leads', { token, body: {
+      branch: sample.branch, prog: sample.prog, src: 'Walk-in', student: 'Tara Joseph', parent: 'Joe Joseph',
+      phone: '+971 50 333 7621', email: 'lead-checkout@example.com', dob: '2014-02-02',
+    } });
+    expect(response.status, response.text).toBe(201);
+    const lead = response.body.lead;
+    const put = (changes: unknown[]) => t.call('PUT', '/api/v1/sync', { token, body: { changes } });
+    const qualified = { ...lead, stage: 'Qualified' };
+    const qualification = await put([{ coll: 'leads', id: lead.id, op: 'upsert', doc: qualified, base: lead }]);
+    expect(qualification.status, qualification.text).toBe(200);
+    const o = {
+      id: 'OP-26-0701', lead: lead.id, student: lead.student, parent: lead.parent, branch: lead.branch,
+      prog: lead.prog, pkg: sample.pkg, exp: today(), next: 'Send fee breakdown', hist: [],
+    };
+    const converted = await put([
+      { coll: 'opps', id: o.id, op: 'upsert', doc: o },
+      { coll: 'leads', id: lead.id, op: 'upsert', doc: { ...qualified, status: 'Converted', stage: 'Opportunity' }, base: qualified },
+    ]);
+    expect(converted.status, converted.text).toBe(200);
+    const opportunity = await doc(t, 'opp', o.id);
+    expect(opportunity).toMatchObject({ lead: lead.id, stage: 'Opportunity' });
+    expect(await doc(t, 'lead', lead.id)).toMatchObject({ status: 'Converted', stage: 'Opportunity' });
+    const f = await linkForm(opportunity, 'PT1');
+    const link = await share(USERS.hassan, o.id, { changes: f.changes });
+    expect(link.status, link.text).toBe(201);
+    expect((await pay(link.body.id)).body).toMatchObject({ status: 'paid' });
+    expect(await doc(t, 'opp', o.id)).toMatchObject({ stage: 'Enrolled', stu: f.s.id });
+    expect(await doc(t, 'enrollment', f.e.id)).toMatchObject({ opp: o.id, stu: f.s.id, newStu: true, payStatus: 'Paid' });
   });
 
   it('checks the form when the link is shared', async () => {

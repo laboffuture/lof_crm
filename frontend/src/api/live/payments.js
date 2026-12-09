@@ -104,7 +104,7 @@ MODALS.plink = function (m) {
       esc(l.url) +
       '" target="_blank" rel="noopener noreferrer">Open checkout</a>' +
       (l.sandbox
-        ? SERVER.env !== 'production'
+        ? SERVER.env !== 'production' && !l.opp
           ? // development/UAT: e-mail the test link to the parent on the student record to confirm the flow
             '<button class="btn" data-act="plSend" data-id="' +
             esc(l.id) +
