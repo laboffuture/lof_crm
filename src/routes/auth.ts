@@ -16,7 +16,8 @@ import {
   type Stage,
 } from '../lib/session';
 import { newTotpSecret, otpauthUri, verifyTotp, encryptSecret, decryptSecret } from '../lib/totp';
-import { addAudit } from '../domain/core';
+import { addAudit, notify } from '../domain/core';
+import { smtpMissing } from '../integrations/base';
 import { HttpError } from '../types';
 import type { Env } from '../types';
 import { sendEmail } from '../integrations/gcal-email';
@@ -139,6 +140,17 @@ auth.post('/forgot-password/request', async (c) => {
     throw new HttpError(429, 'Too many reset requests – please wait 15 minutes before trying again');
   }
 
+  // The code goes out through Configuration → Email Outgoing. If that is not set up, say so instead of pretending a
+  // code was sent (this is about the CRM, not the account, so it gives nothing away about who has a login).
+  const live = (c.env.INTEGRATION_MODE || 'auto') !== 'mock';
+  if (live) {
+    const cfgRow = await c.env.DB.prepare("SELECT data FROM settings WHERE key='cfg'").first<{ data: string }>();
+    const missing = smtpMissing(cfgRow ? JSON.parse(cfgRow.data) : {});
+    if (missing.length) {
+      throw new HttpError(503, 'Password reset e-mails are not set up yet in this CRM. Ask a System Administrator to reset your password (Settings → Staff & Users).');
+    }
+  }
+
   const row = await c.env.DB.prepare('SELECT staff_id FROM staff_auth WHERE email=?')
     .bind(email)
     .first<{ staff_id: string }>();
@@ -180,7 +192,15 @@ auth.post('/forgot-password/request', async (c) => {
         },
       );
     } catch (e: any) {
-      console.warn('Could not send password reset email:', e.message);
+      // Not shown to the person asking (that would reveal the account exists); recorded and sent to the administrators
+      const why = String(e?.message || e).slice(0, 300);
+      console.warn('Could not send password reset email:', why);
+      await audit(c.env, row.staff_id, 'Access', `Password reset code could not be e-mailed to ${email}: ${why}`);
+      await notify(new Repo(c.env.DB, 'system'), {
+        type: 'none', sev: 'crit',
+        text: `Password reset code could not be e-mailed to ${email} – check Settings → Email Outgoing (${why})`,
+        route: { page: 'settings' }, roles: ['System Administrator'],
+      }).catch(() => undefined);
     }
 
     await audit(c.env, row.staff_id, 'Access', `Self-service password reset requested from ${ip}`);
@@ -194,7 +214,8 @@ auth.post('/forgot-password/request', async (c) => {
 
   return c.json({
     ok: true,
-    message: 'If that email is registered, a 6-digit verification code has been sent.',
+    message:
+      'If that e-mail has a CRM login, a 6-digit code has been sent to it. It can take a minute – check your spam folder too. No code after a few minutes? Ask a System Administrator to reset your password.',
     ...(devCode ? { devCode } : {}),
   });
 });
