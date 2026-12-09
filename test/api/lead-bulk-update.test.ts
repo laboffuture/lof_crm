@@ -1,0 +1,80 @@
+// Leads → Export, edit in Excel, upload through Import leads: the Lead ID (the database key) finds each lead, only the
+// changed cells are saved, and the check code stops stale or mismatched rows. System Administrator only.
+import { describe, it, expect, beforeEach } from 'vitest';
+import { setup, USERS, doc, type TestCtx } from '../helpers/app';
+
+let t: TestCtx;
+beforeEach(async () => { t = await setup(); });
+const exp = async (ids: string[], email = USERS.admin) => t.call('POST', '/api/v1/leads/export', { token: await t.login(email), body: { ids } });
+const upd = async (rows: any[], dryRun = false, email = USERS.admin) => t.call('POST', '/api/v1/leads/bulk-update', { token: await t.login(email), body: { rows, dryRun } });
+const A = 'LD-26-1001';
+
+describe('lead export and bulk update', () => {
+  it('is for the System Administrator only', async () => {
+    for (const who of [USERS.hassan, USERS.nadia, USERS.priya, USERS.khalid]) {
+      expect((await exp([A], who)).status).toBe(403);
+      expect((await upd([{ row: 2, id: A }], true, who)).status).toBe(403);
+    }
+  });
+
+  it('exports the given leads with the Lead ID and a check code, and audits the export', async () => {
+    const r = await exp([A]);
+    expect(r.status, r.text).toBe(200);
+    const row = r.body.rows[0];
+    expect(row).toMatchObject({ id: A, student: (await doc(t, 'lead', A)).student });
+    expect(row.check).toMatch(/^[0-9a-f]{12}$/);
+    expect(row.enq).toMatch(/^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}:\d{2}$/);
+    expect(await t.sql("SELECT id FROM docs WHERE type='audit' AND json_extract(data,'$.act')='Leads exported'")).toHaveLength(1);
+  });
+
+  it('checks first, then saves only the changed cells and writes them to the lead history', async () => {
+    const row = { ...(await exp([A])).body.rows[0], row: 2 };
+    const before = await doc(t, 'lead', A);
+    const edited = { ...row, parent: 'Changed Parent', school: 'New School' };
+    const dry = await upd([edited], true);
+    expect(dry.body.summary).toMatchObject({ ready: 1, errors: 0 });
+    expect(dry.body.results[0].changes).toEqual([`Parent name: ${before.parent} → Changed Parent`, expect.stringMatching(/^School: .* → New School$/)]);
+    expect((await doc(t, 'lead', A)).parent).toBe(before.parent); // nothing saved by the check
+
+    const go = await upd([edited]);
+    expect(go.body.summary.updated).toBe(1);
+    const after = await doc(t, 'lead', A);
+    expect(after).toMatchObject({ parent: 'Changed Parent', school: 'New School', student: before.student, phone: before.phone });
+    expect(after.events.at(-1).text).toMatch(/^Bulk update: Parent name/);
+    // the same file again: the lead changed since that export, so it is refused
+    expect((await upd([edited], true)).body.results[0].status).toBe('conflict');
+  });
+
+  it('leaves unchanged rows alone and refuses rows with a wrong, missing or repeated Lead ID', async () => {
+    const [a, b] = (await exp([A, 'LD-26-1002'])).body.rows;
+    const r = await upd([
+      { ...a, row: 2 }, // no changes
+      { ...a, row: 3, id: 'LD-26-1002', parent: 'X' }, // check code of another lead
+      { ...b, row: 4, id: '' },
+      { ...b, row: 5, id: 'LD-26-999999' },
+      { ...a, row: 6 }, // A again
+    ], true);
+    const by = Object.fromEntries(r.body.results.map((x: any) => [x.row, x]));
+    expect(by[2].status).toBe('same');
+    expect(by[3].status).toBe('conflict');
+    expect(by[4].message).toMatch(/Lead ID is missing/);
+    expect(by[5].message).toMatch(/not found/);
+    expect(by[6].message).toMatch(/also on row 2/);
+  });
+
+  it('validates the cells like the import (mobile, programme, category, lost reason)', async () => {
+    const a = { ...(await exp([A])).body.rows[0], row: 2 };
+    const r = await upd([{ ...a, phone: 'call me', prog: 'Underwater Basket Weaving', cat: 'Lost Lead', lostReason: '' }], true);
+    expect(r.body.results[0].message).toMatch(/Mobile .* not valid.*Programme .* not found.*needs a Lost reason/);
+  });
+
+  it('marks a lead lost with its reason and cancels its open tasks', async () => {
+    const a = { ...(await exp([A])).body.rows[0], row: 2 };
+    const cfg = JSON.parse((await t.sql<any>("SELECT data FROM settings WHERE key='cfg'"))[0].data);
+    const reason = cfg.life.lostReasons[0];
+    const go = await upd([{ ...a, cat: 'Lost Lead', lostReason: reason }]);
+    expect(go.body.summary.updated, JSON.stringify(go.body.results)).toBe(1);
+    expect(await doc(t, 'lead', A)).toMatchObject({ cat: 'Lost Lead', status: 'Lost', lostReason: reason });
+    expect(await t.sql("SELECT id FROM docs WHERE type='task' AND ref1=? AND status='Pending'", A)).toHaveLength(0);
+  });
+});

@@ -7,7 +7,7 @@ import { addAudit, createLead, findDup, notify } from './core';
 
 export const IMPORT_MAX = 2000;
 /** Categories a sheet may set (lower case, single spaces) */
-const IMPORT_CATS: Record<string, string> = {
+export const IMPORT_CATS: Record<string, string> = {
   new: 'New', hot: 'Hot', warm: 'Warm', cold: 'Cold', 'lost lead': 'Lost Lead', lost: 'Lost Lead', 'not interested': 'Lost Lead',
   'no response': 'No Response', noresponse: 'No Response', 'not responding': 'No Response',
 };
@@ -26,8 +26,8 @@ export interface ImportResult {
   message: string; id?: string;
 }
 
-const txt = (v: unknown, n = 200) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
-const yesNo = (v: unknown, dflt: boolean) => {
+export const txt = (v: unknown, n = 200) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+export const yesNo = (v: unknown, dflt: boolean) => {
   const s = txt(v).toLowerCase();
   if (!s) return dflt;
   if (['yes', 'y', 'true', '1'].includes(s)) return true;
