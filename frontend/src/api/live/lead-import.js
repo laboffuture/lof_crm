@@ -58,21 +58,24 @@ var IMP_COLS = [
   ['ph', 'Phone call consent', ['phonecallconsent', 'callconsent', 'phoneconsent', 'calloptin']],
 ];
 // Bulk update (System Administrator): a sheet from Leads → Export has these as well. The Lead ID is the database key;
-// read-only columns are recognised so they are not reported as unknown, and are never sent.
+// every other column can be changed. "Last updated in CRM" is information only; the "(read-only)" headers come from
+// sheets exported before every column became editable – recognised, and not sent.
 var UPD_COLS = [
   ['id', 'Lead ID', ['leadid', 'id', 'leadno', 'leadnumber']],
   ['lostReason', 'Lost reason', ['lostreason']],
   ['check', 'CRM check (do not edit)', ['crmcheckdonotedit', 'crmcheck']],
+  ['stage', 'Stage', ['stage', 'leadstage']],
+  ['status', 'Status', ['status', 'leadstatus']],
   ['_ro', '', ['receivedonreadonly', 'branchreadonly', 'sourcereadonly', 'stagereadonly', 'statusreadonly', 'lastupdatedincrmreadonly']],
 ];
 var EXP_COLS = [
-  ['enq', 'Received on (read-only)'],
+  ['enq', 'Received on'],
   ['id', 'Lead ID'],
   ['student', 'Student name'],
   ['parent', 'Parent name'],
   ['phone', 'Mobile'],
   ['email', 'E-mail'],
-  ['branch', 'Branch (read-only)'],
+  ['branch', 'Branch'],
   ['prog', 'Programme'],
   ['cat', 'Category'],
   ['lostReason', 'Lost reason'],
@@ -80,15 +83,15 @@ var EXP_COLS = [
   ['school', 'School'],
   ['grade', 'Grade'],
   ['curr', 'Curriculum'],
-  ['src', 'Source (read-only)'],
+  ['src', 'Source'],
   ['camp', 'Campaign'],
   ['cslr', 'Counsellor'],
   ['notes', 'Notes'],
   ['wa', 'WhatsApp consent'],
   ['em', 'E-mail consent'],
   ['ph', 'Phone call consent'],
-  ['stage', 'Stage (read-only)'],
-  ['status', 'Status (read-only)'],
+  ['stage', 'Stage'],
+  ['status', 'Status'],
   ['updated', 'Last updated in CRM (read-only)'],
   ['check', 'CRM check (do not edit)'],
 ];
@@ -271,7 +274,6 @@ function sheetToLeads(rows) {
     else unknown.push(rows[0].cells[i]);
   });
   var update = map.id !== undefined;
-  if (update) delete map.enq; // Received on never changes through a bulk update
   var missing = (update ? [] : ['enq', 'student', 'parent', 'phone']).filter(function (k) {
     return map[k] === undefined;
   });
@@ -1139,12 +1141,14 @@ ACT.leadExport = function () {
       );
       var notes = [
         ['How to update leads in bulk'],
-        ['1. Change the cells you want on the Leads sheet. Do not change the Lead ID (column B) or the CRM check column.'],
-        ['2. Columns marked (read-only) are not changed by the upload – branch transfers, stage and status stay in the CRM.'],
+        ['1. Change any cell you want on the Leads sheet – except the Lead ID (column B) and the CRM check column.'],
+        ['2. Last updated in CRM is for information only. Branch moves take the programme and counsellor rules of the new branch.'],
         ['3. An empty cell leaves the value as it is. To clear an optional field (e-mail, programme, school, notes …) write -'],
         ['4. Upload the file through Leads → Import leads. Every row is checked first; nothing is saved until you confirm.'],
         ['5. Rows changed in the CRM after this export are skipped – export again for those.'],
         ['Category: New, Hot, Warm, Cold, No Response or Lost Lead (Lost Lead needs a Lost reason). Consents: Yes or No.'],
+        ['Status: Open, Lost or Closed (Converted only through Create opportunity). Stage: New Lead, Contacted or Qualified.'],
+        ['Received on: date and time in the branch time, e.g. 20/11/2026 19:09:12. Counsellor: - leaves the lead unassigned.'],
       ];
       var t = new Date(),
         p2 = function (n) {
