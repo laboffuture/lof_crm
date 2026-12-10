@@ -102,6 +102,8 @@ describe('REST resources', () => {
 
 describe('first-call SLA by lead source', () => {
   it('skips the first-call SLA for Walk-in leads but keeps it for other sources', async () => {
+    // this test is about lead sources, so the SLA counts clock time here (business hours: test/unit/biz-hours.test.ts)
+    await t.setCfg((cfg: any) => { cfg.sla.biz = '24 hours (clock time)'; });
     const tok = await t.login(USERS.hassan);
     const base = { parent: 'Walk In', branch: 'KRM', prog: 'SPA', cat: 'Warm' };
     const manual = await t.call('POST', '/api/v1/leads', { token: tok, body: { ...base, student: 'Walk-in Kid', phone: '+971 50 444 1001', src: 'Walk-in' } });
