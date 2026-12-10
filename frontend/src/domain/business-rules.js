@@ -531,6 +531,13 @@ function decide(a, ok, remarks) {
   }
   addAudit('Approval decision', a.id, a.status + ' – ' + a.summary + (remarks ? ' (' + remarks + ')' : ''));
 }
+/** Reassign without a request: roles with direct rights, or a counsellor moving their own lead while
+ *  "Counsellor reassignment (Counsellor-initiated)" is switched off in Approval Workflows. */
+function reassignDirect(l) {
+  if (can('reassignment', 'E')) return true;
+  const w = (S.cfg.wf || []).find((x) => String(x.t || '').startsWith('Counsellor reassignment (Counsellor'));
+  return can('reassignment', 'C') && !!w && w.req === false && !!l && l.cslr === me().id;
+}
 function newApproval(type, payload, summary, reason, branch, refKind, ref) {
   const a = {
     id: 'AP-26-' + String(S.seq.ap++).padStart(4, '0'),

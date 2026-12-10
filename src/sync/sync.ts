@@ -67,6 +67,9 @@ const ISSUED: Record<string, [string, RegExp]> = {
   students: ['student', /^LOF-26-(\d+)$/], approvals: ['ap', /^AP-26-(\d+)$/], refunds: ['rf', /^RF-26-(\d+)$/], ms: ['ms', /^MS-(\d+)$/],
   tasks: ['task', /^T-(\d+)$/], calls: ['call', /^CL-(\d+)$/], comms: ['cm', /^CM(\d+)$/], notifs: ['notif', /^N(\d+)$/], audit: ['audit', /^AU(\d+)$/],
 };
+/** Approval Workflows: with "Counsellor reassignment (Counsellor-initiated)" switched off, counsellors move their own leads directly. */
+export const reassignNeedsApproval = (cfg: any) =>
+  (cfg?.wf || []).find((w: any) => APPROVAL_WF['Counsellor Reassignment'](String(w?.t || '')))?.req !== false;
 const HISTORY_KEYS = ['events', 'assign', 'hist', 'comm', 'testimonials', 'docs', 'waEvents'];
 const QUIET_KEYS = ['last', 'nextFU', 'events', 'assign', 'hist', 'comm'];
 const WRITE_ORDER = ['branch', 'program', 'fee', 'discount', 'staff', 'lead', 'opp', 'approval', 'student', 'enrollment', 'payment', 'moodle_sync', 'refund', 'task', 'call', 'comm', 'notification', 'audit'];
@@ -359,7 +362,8 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
           leadBranchMoves.push({ id: d.id, branch: d.branch });
         }
         if (keys.includes('cslr')) {
-          if (!(P('reassignment', 'E') || transfer || reassign)) { reject(c, 'Reassignment needs approval for your role'); break; }
+          const ownLead = P('reassignment', 'C') && o.cslr === user.id && !reassignNeedsApproval(cfg);
+          if (!(P('reassignment', 'E') || transfer || reassign || ownLead)) { reject(c, 'Reassignment needs approval for your role'); break; }
           if (d.cslr && !isCounsellor(d.cslr)) { reject(c, 'Assigned counsellor is not an active counsellor'); break; }
           cslrMoves.push({ lead: d.id, cslr: d.cslr || null });
         }
