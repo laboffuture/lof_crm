@@ -28,7 +28,7 @@ PAGES.lead = (rt) => {
       ? `<button class="btn primary" data-act="mEditLead" data-id="${l.id}">Set branch and programme</button>`
       : ''
     : edit
-      ? `${open ? `<button class="btn" data-act="mCall" data-id="${l.id}">${ic('phone')} Call</button><button class="btn" data-act="mWa" data-id="${l.id}">${ic('chat')} WhatsApp</button><button class="btn" data-act="mMail" data-id="${l.id}">${ic('mail')} Email</button><button class="btn" data-act="mFu" data-id="${l.id}">${ic('cal')} Schedule follow-up</button><button class="btn" data-act="mCat" data-id="${l.id}">Change category</button><button class="btn primary" data-act="startConvert" data-id="${l.id}">Create opportunity</button><button class="btn" data-act="mTransfer" data-id="${l.id}">Request branch transfer</button><button class="btn danger" data-act="mLost" data-id="${l.id}">Mark as lost</button>` : `<span class="badge">${esc(l.status)} – read-only actions</span>`}<button class="btn" data-act="mEditLead" data-id="${l.id}">Edit</button>${open && (can('reassignment', 'E') || can('reassignment', 'C')) ? `<button class="btn" data-act="mReassign" data-id="${l.id}">${can('reassignment', 'E') ? 'Reassign' : 'Request reassignment'}</button>` : ''}${l.status === 'Closed' && can('leads', 'E') ? `<button class="btn" data-act="reopen" data-id="${l.id}">Reopen</button>` : ''}`
+      ? `${open ? `<button class="btn" data-act="mCall" data-id="${l.id}">${ic('phone')} Call</button><button class="btn" data-act="mWa" data-id="${l.id}">${ic('chat')} WhatsApp</button><button class="btn" data-act="mMail" data-id="${l.id}">${ic('mail')} Email</button><button class="btn" data-act="mFu" data-id="${l.id}">${ic('cal')} Schedule follow-up</button><button class="btn" data-act="mCat" data-id="${l.id}">Change category</button><button class="btn primary" data-act="startConvert" data-id="${l.id}">Create opportunity</button><button class="btn" data-act="mTransfer" data-id="${l.id}">Request branch transfer</button><button class="btn danger" data-act="mLost" data-id="${l.id}">Mark as lost</button>` : `<span class="badge">${esc(l.status)} – read-only actions</span>`}<button class="btn" data-act="mEditLead" data-id="${l.id}">Edit</button>${open && (can('reassignment', 'E') || can('reassignment', 'C')) ? `<button class="btn" data-act="mReassign" data-id="${l.id}">${reassignDirect(l) ? 'Reassign' : 'Request reassignment'}</button>` : ''}${l.status === 'Closed' && can('leads', 'E') ? `<button class="btn" data-act="reopen" data-id="${l.id}">Reopen</button>` : ''}`
       : '<span class="muted sm">View only for your role</span>';
   const sum = `<div class="sum"><div class="it"><small>Lead</small><b style="font-size:16px">${esc(l.student)}</b> <span class="mono muted">${l.id}</span></div><div class="it"><small>Category</small>${catB(l.cat)}${l.cat === 'No Response' ? ` <span class="badge warn">Attempt ${l.noResp} / ${S.cfg.life.noRespMax}</span>` : ''}</div><div class="it"><small>Stage / status</small>${esc(l.stage)} · ${stB(l.status)}</div><div class="it"><small>First-call SLA</small>${slaB(l)}${s.s === 'Breached' ? `<span class="muted xs"> +${s.over} min over</span>` : ''}${s.el != null ? `<div class="muted xs">due ${fDT(slaDue(l.branch, l.enq, S.cfg.sla.mins).toISOString())}</div>` : ''}</div><div class="it"><small>Counsellor</small>${l.cslr ? esc(staffName(l.cslr)) : bdg('Unassigned', 'warn')}</div><div class="it"><small>Branch · programme</small>${esc(branchName(l.branch))} · ${esc(PNAME(l.prog))}</div><div class="it"><small>Parent</small>${esc(l.parent)}</div><div class="it"><small>Mobile</small><span class="mono">${esc(l.phone)}</span></div><div class="it"><small>Next follow-up</small>${l.nextFU ? fDT(l.nextFU) : '—'}</div></div>`;
   return `<div class="ph"><div><div class="muted sm"><a ${goA('leads', { preset: 'all' })}>Leads</a> / ${l.id}</div></div></div>${sum}<div class="row" style="margin-bottom:14px">${act}</div>${pendingRouting ? '<div class="banner">Choose a branch and programme before assigning this website enquiry.</div>' : ''}${l.status === 'Closed' ? `<div class="banner" style="background:var(--neu-bg);color:var(--neu)">Closed: ${esc(l.closeReason)}</div>` : ''}${tabsBar(LTABS, tab, 'lTab')}${leadTab(l, tab)}`;
@@ -716,14 +716,14 @@ SUB.transfer = (d, f) => {
 };
 MODALS.reassign = (m) => {
   const l = leadById(m.id);
-  const direct = can('reassignment', 'E');
+  const direct = reassignDirect(l);
   const el = eligibility(S, l.branch, l.prog, l.cat);
   return {
     title: (direct ? 'Reassign – ' : 'Request reassignment – ') + l.student,
     size: 'lg',
     form: 'reassign',
     ok: direct ? 'Reassign' : 'Submit request',
-    body: `<input type="hidden" name="id" value="${l.id}"><div class="fgrid">${F('Current counsellor', 'cur', { v: staffName(l.cslr), dis: 1 })}${F('New counsellor', 'to', { opts: optCslr().map((o) => [o[0], o[1] + (el.find((e) => e.s.id === o[0]) && el.find((e) => e.s.id === o[0]).why ? '  (' + el.find((e) => e.s.id === o[0]).why + ')' : '')]), blank: 'Select counsellor', req: 1 })}${F('Reason', 'reason', { req: 1, full: 1 })}</div><p class="muted sm">${direct ? 'Manual reassignment by your role needs no prior approval; it is written to the assignment history.' : 'Counsellor-initiated reassignment is routed to the Admissions Head (configurable; flagged for business confirmation).'} Selecting a counsellor who is over the limit or on leave is allowed for manual assignment.</p><div class="sec" style="margin-top:6px">Routing view for ${esc(branchName(l.branch))} · ${esc(PNAME(l.prog))}</div>${table(
+    body: `<input type="hidden" name="id" value="${l.id}"><div class="fgrid">${F('Current counsellor', 'cur', { v: staffName(l.cslr), dis: 1 })}${F('New counsellor', 'to', { opts: optCslr().map((o) => [o[0], o[1] + (el.find((e) => e.s.id === o[0]) && el.find((e) => e.s.id === o[0]).why ? '  (' + el.find((e) => e.s.id === o[0]).why + ')' : '')]), blank: 'Select counsellor', req: 1 })}${F('Reason', 'reason', { req: 1, full: 1 })}</div><p class="muted sm">${direct ? 'No prior approval is needed; the change is written to the assignment history.' : 'This reassignment is sent for approval (set in Settings → Approval Workflows).'} Selecting a counsellor who is over the limit or on leave is allowed for manual assignment.</p><div class="sec" style="margin-top:6px">Routing view for ${esc(branchName(l.branch))} · ${esc(PNAME(l.prog))}</div>${table(
       'rrx',
       [
         { h: 'Counsellor', f: (r) => esc(r.s.name) },
@@ -744,7 +744,7 @@ SUB.reassign = (d, f) => {
     setErr(f, 'to', 'Already assigned to this counsellor');
     return;
   }
-  if (can('reassignment', 'E')) {
+  if (reassignDirect(l)) {
     reassign(l, d.to, d.reason, 'Manual');
     closeModal();
     toast('Lead reassigned to ' + staffName(d.to) + ' – history recorded', 'ok');
