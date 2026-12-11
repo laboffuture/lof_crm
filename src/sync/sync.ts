@@ -256,6 +256,11 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
           if (!/^\S+@\S+\.\S+$/.test(email)) { reject(c, 'A valid staff e-mail is required'); break; }
           if (!ALL_ROLES.includes(d.role)) { reject(c, 'Unknown role'); break; }
           if (!branches.some((b) => b.id === d.branch)) { reject(c, 'Unknown branch'); break; }
+          // Additional branches: counsellors only, existing branches other than the home branch, set by the System Administrator
+          const extra = d.role === 'Counsellor' && Array.isArray(d.extra) ? [...new Set(d.extra.filter((x: unknown) => typeof x === 'string' && x !== d.branch))] as string[] : [];
+          if (extra.some((x) => !branches.some((b) => b.id === x && !b.archived))) { reject(c, 'Unknown additional branch'); break; }
+          if (!same([...(o?.extra || [])].sort(), [...extra].sort()) && user.role !== 'System Administrator') { reject(c, 'Only the System Administrator can change additional branches'); break; }
+          if (extra.length) d.extra = extra; else delete d.extra;
           d.email = email;
           const clash = await env.DB.prepare('SELECT staff_id FROM staff_auth WHERE email=? AND staff_id<>?').bind(email, d.id).first();
           if (clash) { reject(c, `E-mail ${email} already belongs to another user`); break; }

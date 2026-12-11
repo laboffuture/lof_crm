@@ -10,6 +10,10 @@ export type AppEnv = {
   Variables: { user: User; repo: Repo; perms: Record<string, Record<string, string>>; session: SessionRow };
 };
 
+/** A staff member's branches: the home branch plus any additional branches (counsellors covering several branches). */
+export const staffBranches = (s: { branch?: string; extra?: unknown } | null | undefined): string[] =>
+  s ? [...new Set([s.branch, ...(Array.isArray(s.extra) ? s.extra : [])].filter((b): b is string => typeof b === 'string' && !!b))] : [];
+
 export const ALL_ROLES: Role[] = ['Counsellor', 'Centre Administrator', 'Admissions Head', 'Reception', 'Management', 'System Administrator'];
 
 export async function loadUser(repo: Repo, staffId: string): Promise<User | null> {
@@ -21,7 +25,7 @@ export async function loadUser(repo: Repo, staffId: string): Promise<User | null
     scope = branches.map((b) => b.id);
   } else {
     const sc = await repo.setting<Record<string, string[]>>('scope');
-    scope = Array.isArray(sc[s.id]) ? sc[s.id] : [s.branch];
+    scope = [...new Set([...(Array.isArray(sc[s.id]) ? sc[s.id] : [s.branch]), ...staffBranches(s)])];
   }
   // Archived branches (Configuration → Branches → Delete) drop out of everyone's access; their records stay stored
   const archived = new Set(branches.filter((b) => b.archived).map((b) => b.id));

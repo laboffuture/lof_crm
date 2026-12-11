@@ -10,8 +10,8 @@ const optProgs = (b) => {
 };
 const optCslr = (b) =>
   S.staff
-    .filter((s) => s.role === 'Counsellor' && (!b || s.branch === b) && inScope(s.branch))
-    .map((s) => [s.id, s.name + ' · ' + s.branch]);
+    .filter((s) => s.role === 'Counsellor' && (!b || staffBranches(s).includes(b)) && staffBranches(s).some(inScope))
+    .map((s) => [s.id, s.name + ' · ' + staffBranches(s).join(', ')]);
 const kgo = (page, lf, o) =>
   `data-act="kgo" data-page="${page}" data-lf='${esc(JSON.stringify(lf || {}))}'${o && o.preset ? ` data-preset="${o.preset}"` : ''}`;
 ACT.kgo = (d) => {

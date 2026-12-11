@@ -28,10 +28,10 @@ function userAssignedBranches() {
       return b.id;
     });
   }
-  if (typeof S !== 'undefined' && S && S.scope && Array.isArray(S.scope[u.id])) {
-    return S.scope[u.id];
-  }
-  return u.branch ? [u.branch] : [];
+  var base = typeof S !== 'undefined' && S && S.scope && Array.isArray(S.scope[u.id]) ? S.scope[u.id] : u.branch ? [u.branch] : [];
+  return base.concat((Array.isArray(u.extra) ? u.extra : []).filter(function (b) {
+    return base.indexOf(b) < 0;
+  }));
 }
 
 function userAssignedBranchNames() {
