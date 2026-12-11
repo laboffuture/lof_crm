@@ -709,7 +709,7 @@ SUB.transfer = (d, f) => {
     return;
   }
   if (!transferNeedsApproval()) {
-    applyTransfer(l, d.to, 'Branch transfer (no approval needed)', me().name + ' – ' + d.reason + (d.remarks ? ' – ' + d.remarks : ''));
+    applyTransfer(l, d.to, 'Branch transfer (no approval needed)', me().name + ' – ' + d.reason + (d.remarks ? ' – ' + d.remarks : ''), me().id);
     addAudit('Lead transferred', l.id, branchName(d.to) + ' – approval switched off');
     closeModal();
     toast('Lead transferred to ' + branchName(l.branch) + (l.cslr ? ' – counsellor: ' + staffName(l.cslr) : ' – no counsellor available, left unassigned'), 'ok');

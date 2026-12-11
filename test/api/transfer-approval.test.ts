@@ -52,4 +52,17 @@ describe('branch transfer approval switch', () => {
     expect((r.body.rejected || []).length).toBeGreaterThan(0);
     expect((await doc(t, 'lead', l.id)).branch).toBe('KRM');
   });
+
+  it('gives the lead to the counsellor who transfers it when the new branch is also theirs', async () => {
+    await setApproval(false);
+    await t.sql("UPDATE docs SET data=json_set(data,'$.extra',json(?)) WHERE type='staff' AND id='S01'", '["SPC"]');
+    const l = (await rows("SELECT data FROM docs WHERE type='lead' AND branch='KRM' AND is_test=0 AND status='Open' AND json_extract(data,'$.cslr')='S02' LIMIT 1"))[0];
+    const r = await t.call('PUT', '/api/v1/sync', { token: await t.login(USERS.priya), body: { changes: [
+      { coll: 'leads', id: l.id, op: 'upsert', base: l, doc: { ...l, branch: 'SPC', cslr: 'S01', assign: [...(l.assign || []), { at: new Date().toISOString(), from: 'S02', to: 'S01', by: 'Priya Nair', how: 'Transfer to own branch', reason: 'Priya Nair also covers Sports City' }] } },
+    ], settings: [] } });
+    expect(r.body.rejected || []).toEqual([]);
+    const after = await doc(t, 'lead', l.id);
+    expect(after.branch).toBe('SPC');
+    expect(after.cslr).toBe('S01');
+  });
 });
