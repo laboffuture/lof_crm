@@ -173,7 +173,7 @@ PAGES.wizard = (rt) => {
     const sandboxOption = wizSandboxAvailable(w)
       ? `<div class="banner" role="status">${ic('wallet')}<span>This enrolment uses Easebuzz sandbox. Leave the amount paid now at 0, then create the sandbox payment link from Payments.</span></div>`
       : '';
-    body = `<div class="grid g2"><div>${feeBox(f, w.disc, w.mode === 'new')}</div><div><form id="wf3" data-submit="wizFinish">${sandboxOption}<div class="fgrid">${F('Amount paid now (' + f.cur + ')', 'amt', { t: 'number', min: 0, step: '0.01', v: payment.amt ?? (sandboxOption ? 0 : c.total), req: 1, help: 'Filled with the total payable. Change it for a part payment (first instalment: ' + money(sch[0].amt, f.cur) + '), or enter 0 to pay later or online.' })}${F('Payment method', 'method', { opts: S.cfg.pm, v: payment.method || 'Card' })}${F('Payment reference', 'ref', { v: payment.ref, help: 'Required only when recording a received non-cash payment. Leave blank when amount paid now is 0.' })}</div></form><div class="banner" style="margin-top:12px">${ic('alert')}Payment gateway is not connected. The payment is recorded manually and marked simulated.</div></div></div><div class="card" style="margin-top:14px"><div class="hd"><h3>Payment schedule – ${esc(termName(w.term))}</h3></div><div class="bd">${schedTable(sch, f.cur)}</div></div><div class="card" style="margin-top:14px"><div class="bd">${dl(
+    body = `<div class="grid g2"><div>${feeBox(f, w.disc, w.mode === 'new')}</div><div><form id="wf3" data-submit="wizFinish">${sandboxOption}<div class="fgrid">${F('Amount paid now (' + f.cur + ')', 'amt', { t: 'number', min: 0, step: '0.01', v: payment.amt ?? (sandboxOption ? 0 : sch[0].amt), req: 1, help: sch.length > 1 ? 'Filled with the first instalment. Change it to pay more, up to the total of ' + money(c.total, f.cur) + ', or enter 0 to pay later or online.' : 'Filled with the total payable. Enter a smaller amount for a part payment, or 0 to pay later or online.' })}${F('Payment method', 'method', { opts: S.cfg.pm, v: payment.method || 'Card' })}${F('Payment reference', 'ref', { v: payment.ref, help: 'Required only when recording a received non-cash payment. Leave blank when amount paid now is 0.' })}</div></form><div class="banner" style="margin-top:12px">${ic('alert')}Payment gateway is not connected. The payment is recorded manually and marked simulated.</div></div></div><div class="card" style="margin-top:14px"><div class="hd"><h3>Payment schedule – ${esc(termName(w.term))}</h3></div><div class="bd">${schedTable(sch, f.cur)}</div></div><div class="card" style="margin-top:14px"><div class="bd">${dl(
       [
         [
           'Student',
@@ -434,6 +434,8 @@ SUB.wizStep2 = async () => {
   w.fee = c.f;
   w.disc = c.disc;
   w.term = c.term;
+  // Term, package or discount may have changed: fill the amount again from the new schedule.
+  if (w.paymentDraft) delete w.paymentDraft.amt;
   w.step = 3;
   render();
 };
