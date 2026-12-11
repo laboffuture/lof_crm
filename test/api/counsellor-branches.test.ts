@@ -51,4 +51,23 @@ describe('counsellor additional branches', () => {
     await saveStaff(USERS.admin, { ...hassan, extra: ['SPC'] }, hassan);
     expect((await doc(t, 'staff', 'S07')).extra).toBeUndefined();
   });
+
+  it('keeps the counsellor on an approved branch transfer when they also cover the new branch', async () => {
+    await t.sql("UPDATE docs SET data=json_set(data,'$.extra',json(?)) WHERE type='staff' AND id='S01'", '["SPC"]');
+    const l = (await t.sql<any>("SELECT data FROM docs WHERE type='lead' AND branch='KRM' AND is_test=0 AND status='Open' AND json_extract(data,'$.cslr')='S01' LIMIT 1")).map((r) => JSON.parse(r.data))[0];
+    const sync = async (email: string, changes: any[]) => t.call('PUT', '/api/v1/sync', { token: await t.login(email), body: { changes, settings: [] } });
+    const req = { id: 'AP-26-0901', type: 'Branch Transfer', status: 'Pending', payload: { lead: l.id, from: 'KRM', to: 'SPC' }, reason: 'Closer to home' };
+    const asked = await sync(USERS.priya, [{ coll: 'approvals', id: req.id, op: 'upsert', doc: req }]);
+    expect(asked.body.rejected || []).toEqual([]);
+    const a = await doc(t, 'approval', req.id);
+    const moved = { ...l, branch: 'SPC', events: [...(l.events || []), { at: new Date().toISOString(), k: 'sys', t: 'Stays with Priya Nair, who also covers Sports City' }] };
+    const r = await sync(USERS.nadia, [
+      { coll: 'approvals', id: a.id, op: 'upsert', base: a, doc: { ...a, status: 'Approved', decision: { remarks: 'ok' } } },
+      { coll: 'leads', id: l.id, op: 'upsert', base: l, doc: moved },
+    ]);
+    expect(r.body.rejected || []).toEqual([]);
+    const after = await doc(t, 'lead', l.id);
+    expect(after.branch).toBe('SPC');
+    expect(after.cslr).toBe('S01');
+  });
 });

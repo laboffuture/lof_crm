@@ -493,13 +493,18 @@ function decide(a, ok, remarks) {
           'sys',
           'Branch transfer approved: ' + branchName(from) + ' → ' + branchName(l.branch) + ' (by ' + u.name + ')',
         );
-        const r = routeLead(l.branch, l.prog, l.cat);
-        reassign(
-          l,
-          r.pick ? r.pick.id : null,
-          r.pick ? 'Re-routed after branch transfer' : 'No eligible counsellor in new branch',
-          'Auto (after transfer)',
-        );
+        // The current counsellor keeps the lead when they also cover the new branch (Additional branches).
+        const cur = S.staff.find((s) => s.id === l.cslr && s.role === 'Counsellor' && s.status === 'Active');
+        const keep = !!cur && staffBranches(cur).includes(l.branch);
+        const r = keep ? { pick: cur } : routeLead(l.branch, l.prog, l.cat);
+        if (keep) addEv(l, 'sys', 'Stays with ' + cur.name + ', who also covers ' + branchName(l.branch));
+        else
+          reassign(
+            l,
+            r.pick ? r.pick.id : null,
+            r.pick ? 'Re-routed after branch transfer' : 'No eligible counsellor in new branch',
+            'Auto (after transfer)',
+          );
         if (!r.pick)
           notify(
             'none',
