@@ -486,7 +486,7 @@ function decide(a, ok, remarks) {
     const l = leadById(a.payload.lead);
     if (l) {
       if (ok) {
-        applyTransfer(l, a.payload.to, 'Branch transfer approved', u.name);
+        applyTransfer(l, a.payload.to, 'Branch transfer approved', u.name, a.by);
       } else addEv(l, 'warn', 'Branch transfer rejected by ' + u.name + (remarks ? ' – ' + remarks : ''));
     }
     notify(
@@ -508,17 +508,24 @@ function decide(a, ok, remarks) {
 }
 /** Reassign without a request: roles with direct rights, or a counsellor moving their own lead while
  *  "Counsellor reassignment (Counsellor-initiated)" is switched off in Approval Workflows. */
-/** Move a lead to another branch: the counsellor keeps it when they also cover that branch, otherwise it is
- *  re-routed to a counsellor of the new branch. Used by approved requests and by direct transfers. */
-function applyTransfer(l, to, what, by) {
+/** Move a lead to another branch and choose its counsellor there:
+ *  1. the current counsellor keeps it when they also cover the new branch (Additional branches);
+ *  2. otherwise the counsellor who asked for the transfer takes it when the new branch is one of theirs;
+ *  3. otherwise it is re-routed to a counsellor of the new branch (normal routing).
+ *  Used by approved requests (requester = who asked) and by direct transfers (requester = current user). */
+function applyTransfer(l, to, what, by, requesterId) {
   const from = l.branch;
   l.branch = to;
   addEv(l, 'sys', what + ': ' + branchName(from) + ' → ' + branchName(l.branch) + ' (by ' + by + ')');
-  // The current counsellor keeps the lead when they also cover the new branch (Additional branches).
-  const cur = S.staff.find((s) => s.id === l.cslr && s.role === 'Counsellor' && s.status === 'Active');
-  const keep = !!cur && staffBranches(cur).includes(l.branch);
-  const r = keep ? { pick: cur } : routeLead(l.branch, l.prog, l.cat);
-  if (keep) addEv(l, 'sys', 'Stays with ' + cur.name + ', who also covers ' + branchName(l.branch));
+  const covers = (id) => {
+    const s = S.staff.find((x) => x.id === id && x.role === 'Counsellor' && x.status === 'Active');
+    return s && staffBranches(s).includes(l.branch) ? s : null;
+  };
+  const cur = covers(l.cslr);
+  const asker = cur ? null : covers(requesterId);
+  const r = cur || asker ? { pick: cur || asker } : routeLead(l.branch, l.prog, l.cat);
+  if (cur) addEv(l, 'sys', 'Stays with ' + cur.name + ', who also covers ' + branchName(l.branch));
+  else if (asker) reassign(l, asker.id, asker.name + ' also covers ' + branchName(l.branch), 'Transfer to own branch');
   else
     reassign(
       l,
