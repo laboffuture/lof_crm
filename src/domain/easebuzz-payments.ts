@@ -61,11 +61,12 @@ export async function confirmEasebuzz(env: Env, txnid: string) {
   if (sandbox && env.APP_ENV === 'production')
     throw new HttpError(409, 'Sandbox payments are restricted to test enrolments outside production');
   const e = await new Repo(env.DB, 'Payment gateway', !!link.is_test).get<any>('enrollment', link.enrollment_id);
-  const beforeEnrollment = !sandbox && !e && !!link.draft && !!link.opp_id;
-  if ((!e && !beforeEnrollment) || (e && !!e.test !== sandbox) || !!link.is_test !== sandbox)
+  // Opportunity drafts use the CRM's normal records, including on staging.
+  const oppDraft = !link.is_test && !!link.draft && !!link.opp_id;
+  if ((!e && !oppDraft) || (e && !!e.test !== !!link.is_test) || (!!link.is_test !== sandbox && !oppDraft))
     throw new HttpError(409, 'Payment enrolment does not match the saved payment mode');
   if (sandbox && e?.uatFlow && !isUatEnrollment(env, e)) throw new HttpError(409, 'This full-flow test can only deliver to the supplied UAT LMS outside production.');
-  const response = await easebuzzRetrieve(env, txnid, !!link.is_test);
+  const response = await easebuzzRetrieve(env, txnid, sandbox);
   const transaction = easebuzzTransaction(response, txnid);
   if (!transaction) throw new HttpError(502, 'Easebuzz has not confirmed this transaction; retry confirmation later');
   if (

@@ -155,6 +155,16 @@ export function validLmsDate(value: unknown): boolean {
   return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === value;
 }
 
+export function lmsParentDetails(student: any) {
+  const parent = student?.parents?.[0];
+  return {
+    parent_id: parent?.id || '',
+    parent_name: parent?.name || '',
+    parent_email: parent?.email || '',
+    parent_phone: parent?.mobile || '',
+  };
+}
+
 /** November v1.1 purchase body. Legacy programme mappings remain readable, never rewritten. */
 export function lmsEnrolPayload(
   e: any, s: any, program: any, L: any,
@@ -184,10 +194,7 @@ export function lmsEnrolPayload(
     student_email: String(s.email || '').trim(),
     student_phone: s.mobile || p.mobile || '',
     student_dob: s.dob || '',
-    parent_id: s.fam || '',
-    parent_name: p.name || '',
-    parent_email: p.email || '',
-    parent_phone: p.mobile || '',
+    ...lmsParentDetails(s),
     branch: L?.branchMap?.[e.branch] || '',
     valid_until: e.lmsValidUntil || addDays(addMonthsDay(e.date, +(L?.validMonths || 12)), -1),
     items,

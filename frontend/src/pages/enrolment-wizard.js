@@ -16,6 +16,8 @@ function wizReconcileStudent() {
     delete w.fee;
     delete w.disc;
     delete w.term;
+    delete w.orderProblem;
+    delete w.creditConflict;
   }
   return false;
 }
@@ -187,8 +189,8 @@ PAGES.wizard = (rt) => {
       ],
     )}</div></div>`;
   }
-  const pending = w.checking || w.pendingSave;
-  const nav = `<div class="row" style="margin-top:16px;justify-content:space-between"><span>${w.step > 1 ? `<button class="btn" data-act="wizBack"${w.pendingSave ? ' disabled' : ''}>Back</button>` : ''}</span><span class="row"><button class="btn ghost" data-act="wizCancel"${w.pendingSave ? ' disabled' : ''}>Cancel</button><button class="btn primary" data-act="wizNext"${pending ? ' disabled' : ''}>${w.step === 3 ? 'Complete enrolment' : 'Continue'}</button></span></div>`;
+  const blocked = w.checking || w.pendingSave || (w.step === 2 && w.creditConflict);
+  const nav = `<div class="row" style="margin-top:16px;justify-content:space-between"><span>${w.step > 1 ? `<button class="btn" data-act="wizBack"${w.pendingSave ? ' disabled' : ''}>Back</button>` : ''}</span><span class="row"><button class="btn ghost" data-act="wizCancel"${w.pendingSave ? ' disabled' : ''}>Cancel</button><button class="btn primary" data-act="wizNext"${blocked ? ' disabled' : ''}>${w.step === 3 ? 'Complete enrolment' : 'Continue'}</button></span></div>`;
   const status = w.orderProblem
     ? `<div class="banner" id="wiz-order-error" role="alert" tabindex="-1">${esc(w.orderProblem)}</div>`
     : '';
@@ -228,6 +230,7 @@ Object.assign(ACT, {
   wizBack() {
     delete S.wiz.checking;
     delete S.wiz.orderProblem;
+    delete S.wiz.creditConflict;
     S.wiz.step--;
     render();
   },
@@ -306,10 +309,12 @@ ACT.wizUse = (d) => {
   render();
 };
 CHG.wizFee = (el) => {
-  delete S.wiz.orderProblem;
-  delete S.wiz.checking;
+  const w = S.wiz;
+  if (['branch', 'prog', 'pkg'].includes(el.name)) delete w.creditConflict;
+  if (!w.creditConflict) delete w.orderProblem;
+  delete w.checking;
   const f = $('#wf2'),
-    d = S.wiz.d;
+    d = w.d;
   ['branch', 'prog', 'pkg', 'disc', 'term'].forEach((k) => {
     d[k] = f.querySelector('[name=' + k + ']').value;
   });
@@ -392,7 +397,7 @@ SUB.wizStep2 = async () => {
     toast('No active fee record for this selection', 'err');
     return;
   }
-  if (w.checking) return;
+  if (w.checking || w.creditConflict) return;
   const check = {};
   w.checking = check;
   delete w.orderProblem;
@@ -422,6 +427,7 @@ SUB.wizStep2 = async () => {
     if (S.wiz !== w || w.checking !== check || S.route.page !== 'wizard' || error.message === 'Signed out') return;
     delete w.checking;
     w.orderProblem = error.status ? error.message : 'Could not check the order. Try again.';
+    w.creditConflict = error.body?.details?.code === 'duplicatecredit';
     render();
     $('#wiz-order-error')?.focus();
     return;
@@ -484,7 +490,6 @@ SUB.wizFinish = (d, f, { draft = false } = {}) => {
       address: dd.address || '—',
       email: dd.semail || '',
       mobile: dd.smob || '',
-      fam: 'FAM-26-' + String(S.students.length + 1).padStart(4, '0'),
       branch: dd.branch,
       reg: TODAY,
       parents: [{ name: dd.pname, rel: dd.prel, email: dd.pemail, mobile: dd.pmob, job: dd.pjob || '—' }],
@@ -502,6 +507,7 @@ SUB.wizFinish = (d, f, { draft = false } = {}) => {
       docs: [{ n: 'Registration form', d: TODAY }],
       comm: [],
     };
+    s.fam = 'FAM-' + s.id;
     S.students.push(s);
   } else {
     s = stuById(w.stu);
