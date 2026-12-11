@@ -486,37 +486,7 @@ function decide(a, ok, remarks) {
     const l = leadById(a.payload.lead);
     if (l) {
       if (ok) {
-        const from = l.branch;
-        l.branch = a.payload.to;
-        addEv(
-          l,
-          'sys',
-          'Branch transfer approved: ' + branchName(from) + ' → ' + branchName(l.branch) + ' (by ' + u.name + ')',
-        );
-        // The current counsellor keeps the lead when they also cover the new branch (Additional branches).
-        const cur = S.staff.find((s) => s.id === l.cslr && s.role === 'Counsellor' && s.status === 'Active');
-        const keep = !!cur && staffBranches(cur).includes(l.branch);
-        const r = keep ? { pick: cur } : routeLead(l.branch, l.prog, l.cat);
-        if (keep) addEv(l, 'sys', 'Stays with ' + cur.name + ', who also covers ' + branchName(l.branch));
-        else
-          reassign(
-            l,
-            r.pick ? r.pick.id : null,
-            r.pick ? 'Re-routed after branch transfer' : 'No eligible counsellor in new branch',
-            'Auto (after transfer)',
-          );
-        if (!r.pick)
-          notify(
-            'none',
-            'crit',
-            'No counsellor available in ' + branchName(l.branch) + ' for transferred lead ' + l.student,
-            { page: 'leads', preset: 'unassigned' },
-            ['Admissions Head', 'Centre Administrator'],
-            l.branch,
-          );
-        S.opps.forEach((o) => {
-          if (o.lead === l.id) o.branch = l.branch;
-        });
+        applyTransfer(l, a.payload.to, 'Branch transfer approved', u.name);
       } else addEv(l, 'warn', 'Branch transfer rejected by ' + u.name + (remarks ? ' – ' + remarks : ''));
     }
     notify(
@@ -538,6 +508,42 @@ function decide(a, ok, remarks) {
 }
 /** Reassign without a request: roles with direct rights, or a counsellor moving their own lead while
  *  "Counsellor reassignment (Counsellor-initiated)" is switched off in Approval Workflows. */
+/** Move a lead to another branch: the counsellor keeps it when they also cover that branch, otherwise it is
+ *  re-routed to a counsellor of the new branch. Used by approved requests and by direct transfers. */
+function applyTransfer(l, to, what, by) {
+  const from = l.branch;
+  l.branch = to;
+  addEv(l, 'sys', what + ': ' + branchName(from) + ' → ' + branchName(l.branch) + ' (by ' + by + ')');
+  // The current counsellor keeps the lead when they also cover the new branch (Additional branches).
+  const cur = S.staff.find((s) => s.id === l.cslr && s.role === 'Counsellor' && s.status === 'Active');
+  const keep = !!cur && staffBranches(cur).includes(l.branch);
+  const r = keep ? { pick: cur } : routeLead(l.branch, l.prog, l.cat);
+  if (keep) addEv(l, 'sys', 'Stays with ' + cur.name + ', who also covers ' + branchName(l.branch));
+  else
+    reassign(
+      l,
+      r.pick ? r.pick.id : null,
+      r.pick ? 'Re-routed after branch transfer' : 'No eligible counsellor in new branch',
+      'Auto (after transfer)',
+    );
+  if (!r.pick)
+    notify(
+      'none',
+      'crit',
+      'No counsellor available in ' + branchName(l.branch) + ' for transferred lead ' + l.student,
+      { page: 'leads', preset: 'unassigned' },
+      ['Admissions Head', 'Centre Administrator'],
+      l.branch,
+    );
+  S.opps.forEach((o) => {
+    if (o.lead === l.id) o.branch = l.branch;
+  });
+}
+/** Approval Workflows → "Branch transfer": switched off, a transfer happens straight away without a request. */
+function transferNeedsApproval() {
+  const w = (S.cfg.wf || []).find((x) => String(x.t || '').startsWith('Branch'));
+  return !w || w.req !== false;
+}
 function reassignDirect(l) {
   if (can('reassignment', 'E')) return true;
   const w = (S.cfg.wf || []).find((x) => String(x.t || '').startsWith('Counsellor reassignment (Counsellor'));

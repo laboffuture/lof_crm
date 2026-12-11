@@ -68,6 +68,9 @@ const ISSUED: Record<string, [string, RegExp]> = {
   tasks: ['task', /^T-(\d+)$/], calls: ['call', /^CL-(\d+)$/], comms: ['cm', /^CM(\d+)$/], notifs: ['notif', /^N(\d+)$/], audit: ['audit', /^AU(\d+)$/],
 };
 /** Approval Workflows: with "Counsellor reassignment (Counsellor-initiated)" switched off, counsellors move their own leads directly. */
+/** Approval Workflows: with "Branch transfer" switched off, people who may request a transfer move the lead directly. */
+export const transferNeedsApproval = (cfg: any) =>
+  (cfg?.wf || []).find((w: any) => APPROVAL_WF['Branch Transfer'](String(w?.t || '')))?.req !== false;
 export const reassignNeedsApproval = (cfg: any) =>
   (cfg?.wf || []).find((w: any) => APPROVAL_WF['Counsellor Reassignment'](String(w?.t || '')))?.req !== false;
 const HISTORY_KEYS = ['events', 'assign', 'hist', 'comm', 'testimonials', 'docs', 'waEvents'];
@@ -91,7 +94,7 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
   const cancelsFor = new Set<string>();
   const enrolsFor = new Set<string>();
   const leadBranchMoves: { id: string; branch: string }[] = [];
-  const ownBranchMoves = new Map<string, string>(); // lead id → branch: a counsellor moving their own lead between their own branches
+  const ownBranchMoves = new Map<string, string>(); // lead id → branch moved without a request (own branches, or approval switched off)
   const staffAuth: { id: string; email: string; temp?: string }[] = [];
   const staffGone: string[] = []; // deleted users: login removed, sessions ended
   const staffArchived: string[] = []; // archived users: sessions ended, open work moved to the Unassigned queue
@@ -347,7 +350,10 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
           writes.push({ type, doc: d, coll: c.coll });
           break;
         }
-        const transfer = approvedNow((a) => a.type === 'Branch Transfer' && a.payload?.lead === d.id && a.payload?.from === o.branch && a.payload?.to === d.branch);
+        // Branch transfer approval switched off: a direct move to an operating branch counts as an approved transfer
+        const directTransfer = keys.includes('branch') && o.branch !== d.branch && !transferNeedsApproval(cfg) && P('branch_transfers', 'C') &&
+          inScope(o.branch) && branches.some((b) => b.id === d.branch && b.status === 'Operating' && !b.archived);
+        const transfer = directTransfer || approvedNow((a) => a.type === 'Branch Transfer' && a.payload?.lead === d.id && a.payload?.from === o.branch && a.payload?.to === d.branch);
         const reassign = approvedNow((a) => a.type === 'Counsellor Reassignment' && a.payload?.lead === d.id && a.payload?.to === d.cslr);
         const decided = decidedNow((a) => a.payload?.lead === d.id);
         const websiteLead = !!o.external?.website;
@@ -369,7 +375,7 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
         }
         if (keys.includes('branch')) {
           if (!transfer && !initialWebsiteBranch && !ownMove) { reject(c, 'Branch can only change through an approved branch transfer'); break; }
-          if (ownMove) ownBranchMoves.set(d.id, d.branch);
+          if (ownMove || directTransfer) ownBranchMoves.set(d.id, d.branch);
           leadBranchMoves.push({ id: d.id, branch: d.branch });
         }
         if (keys.includes('cslr')) {
@@ -402,7 +408,7 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
           writes.push({ type, doc: d, coll: c.coll });
           break;
         }
-        const transfer = approvedNow((a) => a.type === 'Branch Transfer' && a.payload?.lead === o.lead && a.payload?.to === d.branch);
+        const transfer = ownBranchMoves.get(o.lead) === d.branch || approvedNow((a) => a.type === 'Branch Transfer' && a.payload?.lead === o.lead && a.payload?.to === d.branch);
         const reassign = approvedNow((a) => a.payload?.lead === o.lead);
         if (!inScope(o.branch)) { reject(c, 'Opportunity is outside your branch access'); break; }
         const ownOppMove = ownBranchMoves.get(o.lead) === d.branch;
@@ -499,7 +505,7 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
         if (o && keys.includes('lead')) { reject(c, 'A record cannot be moved to another lead'); break; }
         const lead = await getDoc('leads', 'lead', d.lead);
         const leadOld = lead && oldOf('leads', lead.id);
-        const moving = decidedNow((a) => a.payload?.lead === d.lead);
+        const moving = ownBranchMoves.has(d.lead) || decidedNow((a) => a.payload?.lead === d.lead);
         if (!lead || (!inScope(lead.branch) && !moving) || (leadOld && !inScope(leadOld.branch))) { reject(c, 'Lead is outside your branch access'); break; }
         if (c.coll === 'calls') {
           if (o) { reject(c, 'Call logs cannot be edited'); break; }
