@@ -70,4 +70,35 @@ describe('counsellor additional branches', () => {
     expect(after.branch).toBe('SPC');
     expect(after.cslr).toBe('S01');
   });
+
+  it('lets a counsellor move their own lead between their own branches without approval, and keep it', async () => {
+    await t.sql("UPDATE docs SET data=json_set(data,'$.extra',json(?)) WHERE type='staff' AND id='S01'", '["SPC"]');
+    const sync = async (changes: any[]) => t.call('PUT', '/api/v1/sync', { token: await t.login(USERS.priya), body: { changes, settings: [] } });
+    const own = (await t.sql<any>("SELECT data FROM docs WHERE type='lead' AND branch='KRM' AND is_test=0 AND status='Open' AND json_extract(data,'$.cslr')='S01'")).map((r) => JSON.parse(r.data));
+    const l = own[0];
+    const opps = (await t.sql<any>("SELECT data FROM docs WHERE type='opp' AND ref1=?", l.id)).map((r) => JSON.parse(r.data));
+    const r = await sync([
+      { coll: 'leads', id: l.id, op: 'upsert', base: l, doc: { ...l, branch: 'SPC' } },
+      ...opps.map((o) => ({ coll: 'opps', id: o.id, op: 'upsert', base: o, doc: { ...o, branch: 'SPC' } })),
+    ]);
+    expect(r.body.rejected || []).toEqual([]);
+    const after = await doc(t, 'lead', l.id);
+    expect(after.branch).toBe('SPC');
+    expect(after.cslr).toBe('S01');
+    for (const o of opps) expect((await doc(t, 'opp', o.id)).branch).toBe('SPC');
+
+    // a branch she does not cover still needs an approved transfer
+    const other = own[1];
+    const r2 = await sync([{ coll: 'leads', id: other.id, op: 'upsert', base: other, doc: { ...other, branch: 'AUH' } }]);
+    expect(r2.body.rejected?.[0]?.reason).toMatch(/outside your branch access|approved branch transfer/);
+    expect((await doc(t, 'lead', other.id)).branch).toBe('KRM');
+  });
+
+  it("does not let a counsellor move a colleague's lead without approval", async () => {
+    await t.sql("UPDATE docs SET data=json_set(data,'$.extra',json(?)) WHERE type='staff' AND id='S01'", '["SPC"]');
+    const omars = (await t.sql<any>("SELECT data FROM docs WHERE type='lead' AND branch='KRM' AND is_test=0 AND status='Open' AND json_extract(data,'$.cslr')='S02' LIMIT 1")).map((r) => JSON.parse(r.data))[0];
+    const r = await t.call('PUT', '/api/v1/sync', { token: await t.login(USERS.priya), body: { changes: [{ coll: 'leads', id: omars.id, op: 'upsert', base: omars, doc: { ...omars, branch: 'SPC' } }], settings: [] } });
+    expect(r.body.rejected?.[0]?.reason).toMatch(/approved branch transfer/);
+    expect((await doc(t, 'lead', omars.id)).branch).toBe('KRM');
+  });
 });

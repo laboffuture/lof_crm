@@ -17,7 +17,7 @@
 //  • Side effects become real integration jobs (WhatsApp, e-mail, Moodle, ERPNext, Calendar).
 import { Repo, nowIso } from '../lib/db';
 import { COLLECTIONS, SETTINGS_KEYS } from '../lib/indexing';
-import { can, ALL_ROLES, canReviewUnroutedWebsiteLead } from '../lib/auth';
+import { can, ALL_ROLES, canReviewUnroutedWebsiteLead, staffBranches } from '../lib/auth';
 import type { Env, Job, User } from '../types';
 import { HttpError } from '../types';
 import { calcFee, feeFor, r2, recalcEnrollment, money, dayKey, msgFrom, addEv, notify, gstProblem } from '../domain/core';
@@ -91,6 +91,7 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
   const cancelsFor = new Set<string>();
   const enrolsFor = new Set<string>();
   const leadBranchMoves: { id: string; branch: string }[] = [];
+  const ownBranchMoves = new Map<string, string>(); // lead id → branch: a counsellor moving their own lead between their own branches
   const staffAuth: { id: string; email: string; temp?: string }[] = [];
   const staffGone: string[] = []; // deleted users: login removed, sessions ended
   const staffArchived: string[] = []; // archived users: sessions ended, open work moved to the Unassigned queue
@@ -353,6 +354,10 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
         const initialWebsiteBranch = canReviewUnroutedWebsiteLead(user, o) && P('leads', 'E');
         if (!inScope(o.branch) && !initialWebsiteBranch) { reject(c, 'Lead is outside your branch access'); break; }
         if (!inScope(d.branch) && !transfer) { reject(c, 'Lead is outside your branch access'); break; }
+        // A counsellor covering both branches moves their own lead directly (no approval) and keeps it
+        const mine = staffBranches(staffList.find((s) => s.id === user.id));
+        const ownMove = keys.includes('branch') && user.role === 'Counsellor' && o.cslr === user.id && d.cslr === user.id &&
+          mine.includes(o.branch) && mine.includes(d.branch) && branches.some((b) => b.id === d.branch && !b.archived);
         if (keys.includes('id') || keys.includes('enq')) { reject(c, 'Lead ID and enquiry time cannot change'); break; }
         if (!same(o.external?.website, d.external?.website)) { reject(c, 'Original website submission cannot change'); break; }
         if (websiteLead && (keys.includes('prog') || (initialWebsiteBranch && keys.includes('branch')))) {
@@ -363,7 +368,8 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
           }
         }
         if (keys.includes('branch')) {
-          if (!transfer && !initialWebsiteBranch) { reject(c, 'Branch can only change through an approved branch transfer'); break; }
+          if (!transfer && !initialWebsiteBranch && !ownMove) { reject(c, 'Branch can only change through an approved branch transfer'); break; }
+          if (ownMove) ownBranchMoves.set(d.id, d.branch);
           leadBranchMoves.push({ id: d.id, branch: d.branch });
         }
         if (keys.includes('cslr')) {
@@ -399,9 +405,10 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
         const transfer = approvedNow((a) => a.type === 'Branch Transfer' && a.payload?.lead === o.lead && a.payload?.to === d.branch);
         const reassign = approvedNow((a) => a.payload?.lead === o.lead);
         if (!inScope(o.branch)) { reject(c, 'Opportunity is outside your branch access'); break; }
+        const ownOppMove = ownBranchMoves.get(o.lead) === d.branch;
         if (!inScope(d.branch) && !transfer) { reject(c, 'Opportunity is outside your branch access'); break; }
         if (keys.some((k) => ['id', 'lead', 'prog'].includes(k))) { reject(c, 'Lead and programme of an opportunity cannot change'); break; }
-        if (keys.includes('branch') && !transfer) { reject(c, 'Branch can only change through an approved branch transfer'); break; }
+        if (keys.includes('branch') && !transfer && !ownOppMove) { reject(c, 'Branch can only change through an approved branch transfer'); break; }
         const enrolling = batchItems('enr').find((x) => !x.o && x.d.opp === d.id);
         const discDecision = decidedNow((a) => a.type === 'Exceptional Discount' && a.payload?.opp === d.id);
         const discRequest = batchItems('approvals').some((x) => !x.o && x.d.type === 'Exceptional Discount' && x.d.payload?.opp === d.id);
