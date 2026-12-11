@@ -94,6 +94,7 @@ function changePL(page, delay = 0) {
 }
 var PL_KIND = {
   opp: 'Opportunity – enrols on payment',
+  'walk-in': 'Walk-in – enrols on payment',
   collect: 'Payment collection',
   reminder: 'Instalment reminder',
 };
@@ -125,6 +126,11 @@ INP.plQ = function (el) {
 ACT.plRefresh = function () {
   loadPL();
   render();
+};
+ACT.plOpen = function (d) {
+  const links = S.route.page === 'opp' ? S.oppLinks?.[S.route.id] : S.paymentLinkList?.data?.items;
+  const link = links?.find((item) => item.id === d.id);
+  if (link?.status === 'created') openModal('plink', { link });
 };
 ACT.plPage = function (d) {
   changePL(Number(d.p));
