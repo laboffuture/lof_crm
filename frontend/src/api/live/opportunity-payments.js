@@ -146,16 +146,18 @@ function wizCanTestCheckout(w, fee = w?.calc?.f) {
     S.uatCheckoutBranches?.includes(fee.branch) && can('enrollments', 'C') && can('payments', 'C');
 }
 // Why the wizard cannot take an online payment link here ('' = it can)
-function wizOnlineBlocked(w, fee) {
+function wizOnlineBlocked(w, fee = w?.calc?.f) {
   if (w?.opp) {
     if (!S.oppLinkOn) return 'Online payment links need live Easebuzz';
-    if (!canShareLink()) return 'Your role cannot share payment links';
-    return '';
+    return canShareLink() ? '' : 'Your role cannot share payment links';
   }
   if (wizCanTestCheckout(w, fee)) return '';
   if (S.paymentSandbox && S.uatCheckoutBranches?.length)
     return 'Choose an eligible INR branch to use sandbox checkout for a walk-in enrolment.';
-  return 'Online payment links are created from an Opportunity – start the enrolment from one';
+  if (S.paymentSandbox) return 'Online payment links need live Easebuzz';
+  if (!can('enrollments', 'C') || !can('payments', 'C')) return 'Your role needs enrolment and payment access';
+  if (fee?.cur !== 'INR') return 'Easebuzz online payments are available for INR fees';
+  return '';
 }
 // Step 2 "Payment via": Offline = counter payment in step 3; Online = payment link in step 3
 CHG.wizVia = function (el) {
@@ -167,7 +169,7 @@ CHG.wizVia = function (el) {
 };
 // Enrolment wizard, counter payment step → switch to payment-link mode in place
 ACT.wizToLink = function () {
-  if (!S.wiz || !S.wiz.opp || !S.oppLinkOn || !canShareLink()) return;
+  if (!S.wiz || wizOnlineBlocked(S.wiz, S.wiz.fee)) return;
   S.wiz.viaLink = true;
   render();
 };
@@ -183,6 +185,7 @@ ACT.wizMode = function (d) {
 var _wizCancel = ACT.wizCancel;
 ACT.wizCancel = function () {
   var w = S.wiz;
+  if (w?.linkSaving) return;
   if (w && w.viaLink && w.opp) {
     S.wiz = null;
     S.wizQ = '';
@@ -242,7 +245,7 @@ PAGES.wizard = function (rt) {
   if (w && !w.viaLink && w.step === 3) {
     // Counter payment step: instead of the "use Payments → Send payment link" message, offer the link right here
     // (same wizard, switched to payment-link mode; everything filled in so far is kept)
-    var canLink = !!w.opp && S.oppLinkOn && canShareLink();
+    var canLink = (w.opp || !S.paymentSandbox) && !wizOnlineBlocked(w, w.fee);
     h = h.replace(
       /<div class="banner" style="margin-top:12px">(?:(?!<\/?div)[\s\S])*?Payment gateway is not connected\.[^<]*<\/div>/,
       canLink
@@ -257,16 +260,17 @@ PAGES.wizard = function (rt) {
   var testOpportunity = w.opp && S.paymentSandbox;
   h = h.replace('3. Payment &amp; confirm', '3. Payment link').replace('3. Payment & confirm', '3. Payment link');
   var o = w.opp && oppById(w.opp);
+  var student = w.mode === 'existing' ? stuById(w.stu) : w.d;
+  var studentName = o?.student || [student?.first, student?.last].filter(Boolean).join(' ');
   h = h.replace(
     '<div class="step">',
     '<div class="banner" style="margin-bottom:12px">' +
       ic('link') +
       (sandbox ? '<span>Easebuzz sandbox checkout. Save the test enrolment to generate its payment link.</span>' :
-      '<span>Payment link for <b>' +
-      esc(o ? o.student : '') +
+      '<span>Payment link' + (studentName ? ' for <b>' + esc(studentName) + '</b>' : '') +
       (testOpportunity
-        ? '</b> uses Easebuzz sandbox. Completing the test payment enrols the student in this CRM.</span>'
-        : '</b>: fill in the enrolment details the parent would give at the counter. Nothing is enrolled yet – the student is enrolled automatically as soon as the parent pays through the link.</span>')) +
+        ? ' uses Easebuzz sandbox. Completing the test payment enrols the student in this CRM.</span>'
+        : '. The student is enrolled automatically when payment is confirmed.</span>')) +
       '</div><div class="step">',
   );
   if (w.step === 3 && w.fee) {
@@ -357,7 +361,7 @@ SUB.wizLink = function (d, f) {
   var c = calcFee(w.fee, w.disc, w.mode === 'new'),
     sch = buildSched(termById(w.term), c.total, TODAY);
   var plan = sch.length > 1 ? d.plan || w.linkPlan || 'first' : 'full';
-  if (!oppId) {
+  if (wizCanTestCheckout(w, w.fee)) {
     _wizFinish({ amt: '0', sandboxPlan: plan }, f);
     if (w.pendingSave) return flush();
     return;
@@ -371,19 +375,23 @@ SUB.wizLink = function (d, f) {
   flush()
     .then(function () {
       if (S !== state || S.wiz !== w) return;
-      for (const key of Object.keys(COLL)) saved.set(key, JSON.stringify(S[key] || []));
-      let changes;
-      try {
-        _wizFinish({ amt: '0', method: 'Cash', ref: '' }, f, { draft: true });
-        applyRemaps();
-        const draftTypes = ['students', 'enr', 'opps', 'leads', 'ms', 'notifs', 'audit'];
-        changes = diff(true).changes.filter((change) => draftTypes.includes(change.coll) && change.op === 'upsert');
-      } finally {
-        for (const [key, snapshot] of saved) S[key] = JSON.parse(snapshot);
+      let changes = !oppId && w.walkInLinkDraft;
+      if (!changes) {
+        for (const key of Object.keys(COLL)) saved.set(key, JSON.stringify(S[key] || []));
+        try {
+          _wizFinish({ amt: '0', method: 'Cash', ref: '' }, f, { draft: true });
+          applyRemaps();
+          const draftTypes = ['students', 'enr', 'opps', 'leads', 'ms', 'notifs', 'audit'];
+          changes = diff(true).changes.filter((change) => draftTypes.includes(change.coll) && change.op === 'upsert');
+        } finally {
+          for (const [key, snapshot] of saved) S[key] = JSON.parse(snapshot);
+        }
+        if (!changes.some((change) => change.coll === 'enr'))
+          throw new Error('Check the enrolment details – the form is not complete');
+        if (!oppId) w.walkInLinkDraft = changes;
       }
-      if (!changes.some((change) => change.coll === 'enr'))
-        throw new Error('Check the enrolment details – the form is not complete');
-      return req('POST', '/opps/' + encodeURIComponent(oppId) + '/payment-link', {
+      const path = oppId ? '/opps/' + encodeURIComponent(oppId) + '/payment-link' : '/payments/walk-in-link';
+      return req('POST', path, {
         changes: changes,
         amount: amount,
       }).then(function (r) {
@@ -393,8 +401,12 @@ SUB.wizLink = function (d, f) {
         if (r.oppDoc) mergeDocs([{ coll: 'opps', doc: r.oppDoc }]);
         S.wiz = null;
         S.wizQ = '';
-        if (S.oppLinks) delete S.oppLinks[oppId];
-        go('opp', { id: oppId });
+        if (oppId) {
+          if (S.oppLinks) delete S.oppLinks[oppId];
+          go('opp', { id: oppId });
+        } else {
+          go('payLinks');
+        }
         openModal('plink', { link: r });
       });
     })

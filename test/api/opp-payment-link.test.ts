@@ -43,6 +43,57 @@ const preflight = async (email: string, o: any, student: { studentId: string } |
     token: await t.login(email), body: { branch: selection.branch, prog: selection.prog, pkg: selection.pkg, opportunityId: o.id, ...student },
   });
 
+describe('production walk-in payment link', () => {
+  async function walkInForm(term = 'PT3') {
+    const form = await linkForm(await openOpp('Opportunity'), term, 711);
+    delete form.e.opp;
+    return { ...form, changes: form.changes.filter((change) => !['opps', 'leads'].includes(change.coll)) };
+  }
+
+  it('keeps the student in the draft, lists and shares the link, and enrols once after confirmed payment', async () => {
+    t.env.APP_ENV = 'production';
+    const form = await walkInForm();
+    const token = await t.login(USERS.admin);
+    const create = (origin: string) => t.call('POST', '/api/v1/payments/walk-in-link', {
+      token, headers: { Origin: origin }, body: { changes: form.changes },
+    });
+    const mismatched = await create('http://localhost:8787');
+    expect(mismatched.status).toBe(409);
+    expect(mismatched.body.error).toContain(t.env.APP_BASE_URL);
+    expect(await t.sql('SELECT id FROM payment_links WHERE enrollment_id=?', form.e.id)).toHaveLength(0);
+    const [first, retry] = await Promise.all([create(t.env.APP_BASE_URL), create(t.env.APP_BASE_URL)]);
+    expect(first.status).toBe(201);
+    expect(retry.status).toBe(201);
+    expect(first.body).toMatchObject({ id: retry.body.id, kind: 'walk-in', sandbox: false, enrollmentId: form.e.id });
+    expect(first.body.amount).toBeCloseTo(form.total * 0.4, 2);
+    expect(await t.sql('SELECT id FROM payment_links WHERE enrollment_id=?', form.e.id)).toHaveLength(1);
+    expect(await doc(t, 'enrollment', form.e.id)).toBeNull();
+
+    const list = await t.call('GET', '/api/v1/payments/link-list?q=Tara%20Joseph', { token });
+    expect(list.body.items).toEqual([expect.objectContaining({ id: first.body.id, student: 'Tara Joseph', branch: 'KRM', opp: null })]);
+    const send = await t.call('POST', `/api/v1/payments/links/${first.body.id}/send`, { token, body: { channel: 'Email' } });
+    expect(send.status).toBe(200);
+    expect(await doc(t, 'student', form.s.id)).toBeNull();
+
+    expect((await pay(first.body.id)).body).toMatchObject({ ok: true, status: 'paid' });
+    expect(await doc(t, 'student', form.s.id)).toMatchObject({ first: 'Tara', last: 'Joseph' });
+    expect(await doc(t, 'enrollment', form.e.id)).toMatchObject({ payStatus: 'Partially paid', paid: first.body.amount });
+    await pay(first.body.id);
+    expect(await t.sql("SELECT id FROM docs WHERE type='payment' AND ref1=?", form.e.id)).toHaveLength(1);
+  });
+
+  it('rejects unsupported amounts, users outside the branch and the sandbox gateway', async () => {
+    const form = await walkInForm();
+    const token = await t.login(USERS.admin);
+    const create = (body: object, auth = token) => t.call('POST', '/api/v1/payments/walk-in-link', { token: auth, body });
+    expect((await create({ changes: form.changes, amount: form.total + 1 })).status).toBe(422);
+    expect((await create({ changes: form.changes }, await t.login(USERS.fatima))).status).toBe(403);
+    t.env.EASEBUZZ_ENV = 'test';
+    expect((await create({ changes: form.changes })).status).toBe(422);
+    expect(await t.sql('SELECT id FROM payment_links WHERE enrollment_id=?', form.e.id)).toHaveLength(0);
+  });
+});
+
 describe('payment link from an opportunity', () => {
   it('at the 30% stage: shares the first instalment, enrols nobody until the parent pays, then enrols once', async () => {
     const o = await openOpp('Opportunity');

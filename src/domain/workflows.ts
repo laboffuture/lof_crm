@@ -1,8 +1,9 @@
 // Integration-backed workflows: LMS enrol/cancel calls, outbound messages, ERPNext push, calendar, payment links.
 import { Repo, nowIso } from '../lib/db';
 import type { Env, Job, User } from '../types';
+import { HttpError } from '../types';
 import { applySync, type Change } from '../sync/sync';
-import { loadUser } from '../lib/auth';
+import { can, loadUser } from '../lib/auth';
 import { modeFor, enabledInConfig, writeLog } from '../integrations/base';
 import * as lms from '../integrations/lms';
 import { lmsEnrolPayload, lmsParentDetails } from './terms';
@@ -261,7 +262,7 @@ export async function sendStudentMail(env: Env, repo: Repo, studentId: string, i
 }
 
 /** Transactional message to the parent on a student record (e.g. a payment link); recorded on the student. */
-export async function sendToParent(env: Env, repo: Repo, s: any, channel: 'WhatsApp' | 'Email', text: string) {
+export async function sendToParent(env: Env, repo: Repo, s: any, channel: 'WhatsApp' | 'Email', text: string, { recordOnStudent = true } = {}) {
   const cfg = await repo.setting<any>('cfg');
   const parent = (s?.parents || [])[0] || {};
   const entry: any = { at: nowIso(), ch: channel, tpl: 'Payment link', text, status: 'Queued' };
@@ -280,8 +281,10 @@ export async function sendToParent(env: Env, repo: Repo, s: any, channel: 'Whats
   } catch (err: any) {
     entry.status = 'Failed – ' + String(err?.message || err).slice(0, 160);
   }
-  s.comm = [...(s.comm || []), entry];
-  await repo.put('student', s);
+  if (recordOnStudent) {
+    s.comm = [...(s.comm || []), entry];
+    await repo.put('student', s);
+  }
   return { ok: !entry.status.startsWith('Failed'), status: entry.status };
 }
 
@@ -386,7 +389,7 @@ export async function createPaymentLink(env: Env, repo: Repo, enrId: string, amo
 async function makeLink(env: Env, repo: Repo, a: {
   amount: number; currency: string; enrollmentId: string; sandbox: boolean; createdBy: string; createdById?: string;
   description: string; customer: LinkInput['customer']; oppId?: string; draft?: string; draftBy?: string;
-  kind: 'collect' | 'opp' | 'reminder';
+  kind: 'collect' | 'opp' | 'reminder' | 'walk-in';
 }) {
   assertEasebuzzCurrency(a.currency);
   if (a.amount < 1) throw new Error('Easebuzz payment amount must be at least INR 1');
@@ -467,6 +470,72 @@ export const canShareOppLink = (perms: any, user: User) =>
 /** Opportunity payment links: live Easebuzz, or the Easebuzz test checkout on development/UAT copies (never production). */
 export const oppLinksAllowed = (env: Env) => easebuzzEnvironment(env) === 'prod' || env.APP_ENV !== 'production';
 
+/** Read the enrolment and student from a walk-in link before the student has paid. */
+export function walkInLinkDraft(link: { kind?: string; draft?: string; enrollment_id: string }) {
+  if (link.kind !== 'walk-in' || !link.draft) return null;
+  const changes: Change[] = JSON.parse(link.draft);
+  const enrollment = changes.find((c) => c.coll === 'enr' && c.id === link.enrollment_id)?.doc;
+  if (!enrollment) return null;
+  const student = changes.find((c) => c.coll === 'students' && c.id === enrollment.stu)?.doc;
+  return { enrollment, student };
+}
+
+export async function createWalkInPaymentLink(env: Env, repo: Repo, user: User, perms: any, changes: Change[], amount?: number) {
+  if (!can(perms, user, 'enrollments', 'C') || !can(perms, user, 'payments', 'C'))
+    throw new HttpError(403, 'You need enrolment and payment access to create a walk-in payment link');
+  if (repo.isTest || easebuzzEnvironment(env) !== 'prod') throw new Error('Walk-in payment links require live Easebuzz');
+  if (!Array.isArray(changes) || !changes.length || changes.length > 20 || changes.some((c) =>
+    !c || c.op !== 'upsert' || !c.doc || !DRAFT_COLLS.includes(c.coll) || ['opps', 'leads'].includes(c.coll)))
+    throw new Error('Fill in the walk-in enrolment details first');
+  const enrolments = changes.filter((c) => c.coll === 'enr');
+  const order = enrolments[0];
+  if (enrolments.length !== 1 || order.base || order.doc.opp || order.doc.test || order.doc.sandboxCheckout)
+    throw new Error('The form must hold one new walk-in enrolment');
+  if (!user.scope.includes(order.doc.branch)) throw new HttpError(403, 'Enrolment is outside your branch access');
+  if (changes.some((c) => (c.coll === 'students' && c.id !== order.doc.stu) ||
+    (c.coll === 'ms' && (c.base || c.doc.enr !== order.id || c.doc.op !== 'enrol'))))
+    throw new Error('The form can change only this student and enrolment');
+
+  const draft = JSON.stringify(changes);
+  const existingLink = async () => {
+    const open = await env.DB.prepare("SELECT * FROM payment_links WHERE kind='walk-in' AND enrollment_id=?")
+      .bind(order.id).first<any>();
+    if (!open) return null;
+    if (open.draft !== draft || open.draft_by !== user.id || (amount != null && r2(amount) !== open.amount) ||
+      open.status !== 'created' || linkExpired(open)) throw new Error('A payment link already exists for this draft. Start a new registration to create another link.');
+    return { id: open.id, provider: open.provider, sandbox: false, url: payLinkUrl(env, open.id), amount: open.amount,
+      currency: open.currency, enrollmentId: order.id, expiresAt: open.expires_at, kind: 'walk-in' };
+  };
+  const existing = await existingLink();
+  if (existing) return existing;
+  if (await repo.get('enrollment', order.id)) throw new Error('This enrolment already exists');
+
+  const check = await applySync(env, repo, user, perms, structuredClone(changes), [], { dryRun: true });
+  if (!check.ok) throw new Error(check.rejected.map((x) => x.reason).join('; '));
+  const e = check.docs.find((x) => x.coll === 'enr')?.doc;
+  if (!e || e.test) throw new Error('The form must hold one new live enrolment');
+  const s = check.docs.find((x) => x.coll === 'students')?.doc || await repo.get<any>('student', e.stu);
+  if (!s || s.test) throw new Error('Select a live student profile');
+  const amt = r2(amount ?? e.sched?.[0]?.amt ?? e.total);
+  if (amt !== e.sched?.[0]?.amt && amt !== e.total) throw new Error('Pay the first instalment or the full fee');
+  const program = await repo.get<any>('program', e.prog);
+  const parent = s.parents?.[0] || {};
+  try {
+    const link = await makeLink(env, repo, {
+      amount: amt, currency: e.cur, enrollmentId: e.id, sandbox: false, createdBy: user.name, createdById: user.id,
+      draft, draftBy: user.id, kind: 'walk-in',
+      description: `Lab of Future – ${program?.name || e.prog} – ${s.first} ${s.last} (${e.id})`,
+      customer: { name: parent.name, email: parent.email, phone: parent.mobile },
+    });
+    return { ...link, kind: 'walk-in' };
+  } catch (error) {
+    // Another request may have saved this draft, or the audit write may have failed after the link was saved.
+    const saved = await existingLink();
+    if (saved) return saved;
+    throw error;
+  }
+}
+
 export async function createOppPaymentLink(env: Env, repo: Repo, user: User, perms: any, oppId: string, changes: Change[], amount: number | undefined) {
   if (!oppLinksAllowed(env)) throw new Error('Opportunity payment links require live Easebuzz in production.');
   const opp = await repo.get<any>('opp', oppId);
@@ -500,27 +569,28 @@ export async function createOppPaymentLink(env: Env, repo: Repo, user: User, per
   return { ...link, opp: oppId, enrollment: e.id, total: e.total, full, student: stu ? `${stu.first} ${stu.last}` : opp.student, oppDoc: opp };
 }
 
-/** Makes sure the enrolment a paid opportunity link stands for exists; applies the stored form when it does not. */
+/** Apply the stored enrolment form after the gateway confirms payment. */
 async function enrolFromDraft(env: Env, repo: Repo, link: any): Promise<{ enrId: string; jobs: Job[] } | { error: string }> {
   const have = await repo.get<any>('enrollment', link.enrollment_id);
   if (have) return { enrId: have.id, jobs: [] };
   const opp = link.opp_id ? await repo.get<any>('opp', link.opp_id) : null;
-  if (!opp) return { error: 'the opportunity no longer exists' };
-  if (opp.stage === 'Enrolled') {
+  const walkIn = walkInLinkDraft(link);
+  if (!opp && !walkIn) return { error: 'the opportunity no longer exists' };
+  if (opp?.stage === 'Enrolled') {
     // Enrolled meanwhile (at the counter or through another link): the payment goes to that enrolment
     const e = (await repo.many<any>('enrollment', "json_extract(data,'$.opp')=?", [opp.id])).find((x) => x.status !== 'Withdrawn');
     return e ? { enrId: e.id, jobs: [] } : { error: 'the opportunity is enrolled but its enrolment was not found' };
   }
-  if (opp.stage === 'Lost') return { error: 'the opportunity was marked lost' };
+  if (opp?.stage === 'Lost') return { error: 'the opportunity was marked lost' };
   const user = link.draft_by ? await loadUser(repo, link.draft_by) : null;
   if (!user) return { error: 'the staff member who shared the link no longer has access' };
-  if (!user.scope.includes(opp.branch)) return { error: `${user.name} no longer has access to this branch` };
+  if (!user.scope.includes(opp?.branch || walkIn?.enrollment.branch)) return { error: `${user.name} no longer has access to this branch` };
   const draft: Change[] = JSON.parse(link.draft);
   for (const c of draft) if (c.coll === 'enr' && c.doc) c.doc.date = dayKey(new Date()); // enrolled on the day the parent paid
   const perms = await repo.setting<any>('perms');
-  const r = await applySync(env, repo, user, linkPerms(perms, user), draft);
+  const r = await applySync(env, repo, user, opp ? linkPerms(perms, user) : perms, draft);
   if (!r.ok) return { error: r.rejected.map((x) => x.reason).join('; ') };
-  await addAudit(repo, 'Enrolled from payment link', link.enrollment_id, `${opp.id} enrolled when the parent paid ${link.id}`, 'Payment gateway');
+  await addAudit(repo, 'Enrolled from payment link', link.enrollment_id, `${opp?.id || link.enrollment_id} enrolled when the parent paid ${link.id}`, 'Payment gateway');
   return { enrId: link.enrollment_id, jobs: r.jobs };
 }
 
@@ -561,7 +631,7 @@ export async function settleLink(env: Env, repo: Repo, linkId: string, info: { a
     let enrId = link.enrollment_id;
     let amt = Math.min(info.amount || link.amount, link.amount);
     if (link.draft) {
-      // Shared from an opportunity: enrol the student first (once), then record the payment against that enrolment
+      // Enrol the student first, then record the payment against that enrolment.
       const ready = await enrolFromDraft(env, repo, link);
       const e = 'enrId' in ready ? await repo.get<any>('enrollment', ready.enrId) : null;
       const open = e ? r2(e.total - e.paid) : 0;
@@ -591,9 +661,10 @@ export async function settleLink(env: Env, repo: Repo, linkId: string, info: { a
 async function paidNotApplied(env: Env, repo: Repo, link: any, info: { amount: number; txnRef: string }, why: string) {
   await env.DB.prepare('UPDATE payment_links SET apply_error=? WHERE id=?').bind(why.slice(0, 500), link.id).run();
   const opp = link.opp_id ? await repo.get<any>('opp', link.opp_id) : null;
+  const walkIn = walkInLinkDraft(link);
   const text = `Online payment ${money(info.amount || link.amount, link.currency)} received on link ${link.id}${opp ? ` for ${opp.student}` : ''}, but the student could not be enrolled automatically: ${why}. Enrol the student and record the payment with reference ${info.txnRef}.`;
   try {
-    await notify(repo, { type: 'pay', sev: 'crit', text: text.slice(0, 300), route: { page: 'opps' }, roles: ['Reception', 'Centre Administrator', 'Admissions Head'], branch: opp?.branch });
+    await notify(repo, { type: 'pay', sev: 'crit', text: text.slice(0, 300), route: { page: walkIn ? 'payLinks' : 'opps' }, roles: ['Reception', 'Centre Administrator', 'Admissions Head'], branch: opp?.branch || walkIn?.enrollment.branch });
     await addAudit(repo, 'Payment link paid – enrolment not completed', link.id, text.slice(0, 1000), 'Payment gateway');
   } catch (e) { console.error('paid-not-applied notification failed', e); }
   return { paymentId: null as string | null, needsManual: true, reason: why, jobs: [] as Job[] };

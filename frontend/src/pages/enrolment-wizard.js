@@ -228,6 +228,8 @@ Object.assign(ACT, {
     render();
   },
   wizBack() {
+    if (S.wiz.linkSaving) return;
+    delete S.wiz.walkInLinkDraft;
     delete S.wiz.checking;
     delete S.wiz.orderProblem;
     delete S.wiz.creditConflict;
@@ -235,13 +237,14 @@ Object.assign(ACT, {
     render();
   },
   wizCancel() {
+    if (S.wiz.linkSaving) return;
     S.wiz = null;
     S.wizQ = '';
     go('enrollments');
   },
   wizNext() {
     const w = S.wiz;
-    if (w.checking || w.pendingSave) return;
+    if (w.checking || w.pendingSave || w.linkSaving) return;
     if (!wizReconcileStudent()) {
       render();
       toast('Select an existing student first', 'warn');

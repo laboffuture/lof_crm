@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import {
   requireAuth,
   need,
@@ -30,6 +30,8 @@ import { instStatus, refundCalc, daysBetween, lmsEnrolPayload, lmsMissing, lmsPa
 import {
   createPaymentLink,
   createOppPaymentLink,
+  createWalkInPaymentLink,
+  walkInLinkDraft,
   canShareOppLink,
   processSync,
   payLinkUrl,
@@ -643,8 +645,18 @@ api.get('/payments/:id/:file{(?:invoice|receipt)\\.pdf}', async (c) => {
   });
 });
 
+function checkLiveCheckoutOrigin(c: Context<AppEnv>) {
+  const origin = c.req.header('Origin');
+  if (c.env.EASEBUZZ_ENV !== 'prod' || !origin || !URL.canParse(c.env.APP_BASE_URL)) return;
+  const checkoutOrigin = new URL(c.env.APP_BASE_URL).origin;
+  if (origin !== checkoutOrigin) {
+    throw new HttpError(409, `Live checkout is configured for ${checkoutOrigin}. Open the CRM at its configured address, or use Easebuzz sandbox for local testing.`);
+  }
+}
+
 api.post('/payments/links', async (c) => {
   need(c, 'payments', 'C');
+  checkLiveCheckoutOrigin(c);
   const { enrollmentId, amount } = await c.req.json<{ enrollmentId: string; amount?: number }>();
   const repo = c.get('repo');
   const e = await repo.get<any>('enrollment', enrollmentId);
@@ -658,6 +670,27 @@ api.post('/payments/links', async (c) => {
     );
   } catch (err: any) {
     if (err instanceof HttpError && err.status === 404) throw err;
+    throw new HttpError(422, err.message);
+  }
+});
+api.post('/payments/walk-in-link', async (c) => {
+  need(c, 'enrollments', 'C');
+  need(c, 'payments', 'C');
+  checkLiveCheckoutOrigin(c);
+  const raw = await c.req.text();
+  if (raw.length > 400_000) throw new HttpError(413, 'Too much data');
+  let body;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    throw new HttpError(400, 'Invalid JSON body');
+  }
+  const { changes, amount } = body || {};
+  if (amount != null && (typeof amount !== 'number' || !Number.isFinite(amount))) throw new HttpError(400, 'Invalid payment amount');
+  try {
+    return c.json(await createWalkInPaymentLink(c.env, c.get('repo'), c.get('user'), c.get('perms'), changes, amount), 201);
+  } catch (err: any) {
+    if (err instanceof HttpError) throw err;
     throw new HttpError(422, err.message);
   }
 });
@@ -685,6 +718,7 @@ api.get('/payments/links', async (c) => {
 api.post('/opps/:id/payment-link', async (c) => {
   const u = c.get('user');
   if (!canShareOppLink(c.get('perms'), u)) throw new HttpError(403, `${u.role} cannot share payment links`);
+  checkLiveCheckoutOrigin(c);
   const repo = c.get('repo');
   const opp = await repo.get<any>('opp', c.req.param('id'));
   if (!opp) throw new HttpError(404, 'Opportunity not found');
@@ -765,6 +799,7 @@ api.on(['GET', 'POST'], '/payments/links/:id/whatsapp', async (c) => {
   const order = enrollment?.sandboxSource ? await repo.get<any>('enrollment', enrollment.sandboxSource) : enrollment;
   const oppId = link.opp_id || order?.opp;
   const opp = oppId ? await repo.get<any>('opp', oppId) : null;
+  const walkIn = !enrollment ? walkInLinkDraft(link) : null;
   if (enrollment && order) {
     need(c, 'payments', 'C');
     needScope(c, enrollment.branch);
@@ -772,6 +807,9 @@ api.on(['GET', 'POST'], '/payments/links/:id/whatsapp', async (c) => {
   } else if (!enrollment && opp) {
     if (!canShareOppLink(c.get('perms'), user)) throw new HttpError(403, 'Your role cannot share payment links');
     needScope(c, opp.branch);
+  } else if (walkIn) {
+    need(c, 'payments', 'C');
+    needScope(c, walkIn.enrollment.branch);
   } else {
     throw new HttpError(404, 'Payment order not found');
   }
@@ -901,11 +939,13 @@ api.post('/payments/links/:id/send', async (c) => {
     return c.json({ ok: true, commId: id });
   }
   need(c, 'payments', 'C');
-  if (!e) throw new HttpError(404, 'Enrollment not found');
-  needScope(c, e.branch);
-  const s = await repo.get<any>('student', e.stu);
+  const walkIn = !e ? walkInLinkDraft(link) : null;
+  const order = e || walkIn?.enrollment;
+  if (!order) throw new HttpError(404, 'Enrollment not found');
+  needScope(c, order.branch);
+  const s = walkIn?.student || await repo.get<any>('student', order.stu);
   if (!s) throw new HttpError(404, 'Student not found');
-  const opp = e.opp ? await repo.get<any>('opp', e.opp) : null;
+  const opp = order.opp ? await repo.get<any>('opp', order.opp) : null;
   const lead = opp ? await repo.get<any>('lead', opp.lead) : null;
   const parent = (s?.parents || [])[0] || {};
   const text = `Dear ${lead?.parent || parent.name || 'Parent'}, please use this secure link to pay ${money(link.amount, link.currency)} for ${s.first}'s enrolment at Lab of Future: ${linkUrl}${link.expires_at ? ' – the link is valid for 24 hours.' : ''}`;
@@ -934,8 +974,8 @@ api.post('/payments/links/:id/send', async (c) => {
     });
     return c.json({ ok: true, commId: id });
   }
-  // Walk-in / existing students: send to the parent on the student record (transactional message about their own enrolment)
-  const r = await sendToParent(c.env, repo, s, channel, text);
+  // Pending walk-ins record the message in link history without writing the student before payment.
+  const r = await sendToParent(c.env, repo, s, channel, text, { recordOnStudent: !walkIn });
   if (r.ok)
     await markLinkSent(c.env, link.id, {
      
@@ -966,26 +1006,32 @@ api.get('/payments/link-list', async (c) => {
   const offset = Math.min(requestedOffset, Number.MAX_SAFE_INTEGER);
   const sandboxHistory = sandboxPaymentViewEnabled(c.env) && (canPay || can(perms, u, 'payments', 'C'));
   const scope = inList(u.scope);
+  const linkBranch = "COALESCE(NULLIF(e.branch,''), o.branch, json_extract(draft_order.value,'$.doc.branch'))";
+  const studentData = "COALESCE(s.data, json_extract(draft_student.value,'$.doc'))";
   const scoped = `WITH links AS (
     SELECT l.*, CASE WHEN l.status='created' AND l.expires_at!='' AND l.expires_at<? THEN 'expired' ELSE l.status END AS effective_status,
-      COALESCE(NULLIF(e.branch,''), o.branch) AS branch, e.id AS enrollment, o.id AS opp, lead.id AS lead, s.id AS student_id,
-      COALESCE(NULLIF(TRIM(COALESCE(json_extract(s.data,'$.first'),'') || ' ' || COALESCE(json_extract(s.data,'$.last'),'')),''),
+      ${linkBranch} AS branch, e.id AS enrollment, o.id AS opp, lead.id AS lead, s.id AS student_id,
+      COALESCE(NULLIF(TRIM(COALESCE(json_extract(${studentData},'$.first'),'') || ' ' || COALESCE(json_extract(${studentData},'$.last'),'')),''),
         json_extract(o.data,'$.student'),'') AS student,
-      COALESCE(NULLIF(json_extract(lead.data,'$.parent'),''), NULLIF(json_extract(s.data,'$.parents[0].name'),''),
+      COALESCE(NULLIF(json_extract(lead.data,'$.parent'),''), NULLIF(json_extract(${studentData},'$.parents[0].name'),''),
         json_extract(o.data,'$.parent'),'') AS parent,
-      COALESCE(NULLIF(json_extract(lead.data,'$.phone'),''), json_extract(s.data,'$.parents[0].mobile'),'') AS phone,
-      COALESCE(NULLIF(json_extract(lead.data,'$.email'),''), json_extract(s.data,'$.parents[0].email'),'') AS email,
-      COALESCE(NULLIF(json_extract(e.data,'$.prog'),''), json_extract(o.data,'$.prog'),'') AS programme_id,
+      COALESCE(NULLIF(json_extract(lead.data,'$.phone'),''), json_extract(${studentData},'$.parents[0].mobile'),'') AS phone,
+      COALESCE(NULLIF(json_extract(lead.data,'$.email'),''), json_extract(${studentData},'$.parents[0].email'),'') AS email,
+      COALESCE(NULLIF(json_extract(e.data,'$.prog'),''), json_extract(o.data,'$.prog'), json_extract(draft_order.value,'$.doc.prog'),'') AS programme_id,
       json_extract(p.data,'$.rc') AS receipt, p.status AS payment_status
     FROM payment_links l
     LEFT JOIN docs e ON e.type='enrollment' AND e.id=l.enrollment_id
     ${sandboxHistory ? `LEFT JOIN docs original ON original.type='enrollment' AND original.is_test=0
       AND original.id=json_extract(e.data,'$.sandboxSource')` : ''}
     LEFT JOIN docs o ON o.type='opp' AND o.id=COALESCE(NULLIF(l.opp_id,''), e.ref2)
-    LEFT JOIN docs s ON s.type='student' AND s.id=e.ref1
+    LEFT JOIN json_each(CASE WHEN l.kind='walk-in' AND e.id IS NULL THEN l.draft END) draft_order
+      ON json_extract(draft_order.value,'$.coll')='enr' AND json_extract(draft_order.value,'$.id')=l.enrollment_id
+    LEFT JOIN docs s ON s.type='student' AND s.id=COALESCE(e.ref1, json_extract(draft_order.value,'$.doc.stu'))
+    LEFT JOIN json_each(CASE WHEN draft_order.value IS NOT NULL AND s.id IS NULL THEN l.draft END) draft_student
+      ON json_extract(draft_student.value,'$.coll')='students' AND json_extract(draft_student.value,'$.id')=json_extract(draft_order.value,'$.doc.stu')
     LEFT JOIN docs lead ON lead.type='lead' AND lead.id=o.ref1
     LEFT JOIN docs p ON p.type='payment' AND p.id=l.payment_id
-    WHERE COALESCE(NULLIF(e.branch,''), o.branch) IN (${scope})
+    WHERE ${linkBranch} IN (${scope})
     AND (l.is_test=0 ${sandboxHistory ? `OR (l.is_test=1 AND l.provider='easebuzz-test' AND e.is_test=1 AND
       (original.branch IN (${scope}) OR (original.id IS NULL AND ?)))` : ''})
     ${own ? `AND (l.created_by_id=? OR l.sent_by_id=? OR (l.created_by_id IS NULL AND l.created_by=?)
