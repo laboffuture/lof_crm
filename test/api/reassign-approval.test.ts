@@ -44,4 +44,14 @@ describe('counsellor reassignment approval switch', () => {
     expect(r.body.rejected?.[0]?.reason).toMatch(/needs approval/);
     expect((await doc(t, 'lead', omars.id)).cslr).toBe('S02');
   });
+
+  it('lets the System Administrator reassign directly, whatever the permission table says', async () => {
+    const perms = JSON.parse((await t.sql<any>("SELECT data FROM settings WHERE key='perms'"))[0].data);
+    perms.reassignment['System Administrator'] = 'V'; // view only in the table
+    await t.sql("UPDATE settings SET data=? WHERE key='perms'", JSON.stringify(perms));
+    const lead = await openLeadOf('S01');
+    const r = await t.call('PUT', '/api/v1/sync', { token: await t.login(USERS.admin), body: { changes: [{ coll: 'leads', id: lead.id, op: 'upsert', base: lead, doc: { ...lead, cslr: 'S02', assign: [...(lead.assign || []), { at: new Date().toISOString(), from: 'S01', to: 'S02', by: 'Admin', how: 'Manual', reason: 'test' }] } }], settings: [] } });
+    expect(r.body.rejected || []).toEqual([]);
+    expect((await doc(t, 'lead', lead.id)).cslr).toBe('S02');
+  });
 });

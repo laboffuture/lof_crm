@@ -10,7 +10,10 @@ const roleScope = (u) =>
     : S.scope[u.id] || [u.branch];
 const myScope = () => roleScope(me());
 let inScope = (b) => myScope().includes(b);
-const can = (res, cap) => ((S.perms[res] || {})[me().role] || '').includes(cap);
+/** Rights that always apply on top of Roles & Permissions (same list as the server). */
+const FIXED_PERMS = { reassignment: { 'System Administrator': 'VCE' } };
+const fixedPerm = (res, role, cap) => ((FIXED_PERMS[res] || {})[role] || '').includes(cap);
+const can = (res, cap) => ((S.perms[res] || {})[me().role] || '').includes(cap) || fixedPerm(res, me().role, cap);
 
 function lmsCallById(id) {
   return S.ms.find((call) => call.id === id) || S.checkoutLms?.find(({ call }) => call.id === id)?.call;
