@@ -265,7 +265,7 @@ CFG.roles = () => {
       )
         .map(
           (res) =>
-            `<tr><td><b>${RES_LABEL[res] || res}</b></td>${ROLES.map((r) => `<td>${CAPS.map((c) => `<span class="pc ${S.perms[res][r].includes(c[0]) ? 'on' : ''}" tabindex="0" title="${c[1]} – ${r}" data-act="permTog" data-res="${res}" data-role="${esc(r)}" data-c="${c[0]}">${c[0]}</span>`).join('')}</td>`).join('')}</tr>`,
+            `<tr><td><b>${RES_LABEL[res] || res}</b></td>${ROLES.map((r) => `<td>${CAPS.map((c) => `<span class="pc ${S.perms[res][r].includes(c[0]) || fixedPerm(res, r, c[0]) ? 'on' : ''}" tabindex="0" title="${c[1]} – ${r}${fixedPerm(res, r, c[0]) ? ' (always on)' : ''}" data-act="permTog" data-res="${res}" data-role="${esc(r)}" data-c="${c[0]}">${c[0]}</span>`).join('')}</td>`).join('')}</tr>`,
         )
         .join(
           '',
@@ -297,6 +297,10 @@ ACT.permTog = (d) => {
   const cur = S.perms[d.res][d.role];
   if (d.res === 'configuration' && d.role === 'System Administrator' && d.c === 'V') {
     toast('System Administrator keeps configuration access to avoid lock-out', 'warn');
+    return;
+  }
+  if (fixedPerm(d.res, d.role, d.c)) {
+    toast('The System Administrator can always reassign counsellors', 'warn');
     return;
   }
   S.perms[d.res][d.role] = cur.includes(d.c) ? cur.replace(d.c, '') : cur + d.c;

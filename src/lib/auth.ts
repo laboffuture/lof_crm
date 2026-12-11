@@ -69,8 +69,11 @@ export async function requireAuth(c: Context<AppEnv>, next: Next) {
   await next();
 }
 
+/** Rights that always apply on top of Roles & Permissions: the System Administrator can always reassign counsellors. */
+export const FIXED_PERMS: Record<string, Record<string, string>> = { reassignment: { 'System Administrator': 'VCE' } };
+
 export function can(perms: Record<string, Record<string, string>>, user: User, resource: string, cap: string): boolean {
-  return ((perms[resource] || {})[user.role] || '').includes(cap);
+  return (((perms[resource] || {})[user.role] || '') + (FIXED_PERMS[resource]?.[user.role] || '')).includes(cap);
 }
 
 export function need(c: Context<AppEnv>, resource: string, cap: string) {
