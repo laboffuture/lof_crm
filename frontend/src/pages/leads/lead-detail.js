@@ -677,18 +677,37 @@ SUB.convert = (d, f) => {
   toast('Opportunity ' + o.id + ' created – lead removed from open workload', 'ok');
   go('opps');
 };
+/** Branches a counsellor can move their own lead to directly: their other branches (Additional branches). */
+const ownMoveBranches = (l) =>
+  me().role === 'Counsellor' && l.cslr === me().id
+    ? staffBranches(me()).filter((b) => b !== l.branch && S.branches.some((x) => x.id === b && !x.archived))
+    : [];
 MODALS.transfer = (m) => {
   const l = leadById(m.id);
+  const mine = ownMoveBranches(l);
   return {
     title: 'Request branch transfer – ' + l.student,
     form: 'transfer',
     ok: 'Submit request',
-    body: `<input type="hidden" name="id" value="${l.id}"><div class="fgrid">${F('Current branch', 'from', { v: branchName(l.branch), dis: 1 })}${F('Requested branch', 'to', { opts: S.branches.filter((b) => b.status === 'Operating' && b.id !== l.branch).map((b) => [b.id, b.name]), blank: 'Select branch', req: 1 })}${F('Transfer reason', 'reason', { opts: ['Family relocating', 'Closer to home', 'Programme not offered at current branch', 'Schedule preference', 'Other'], blank: 'Select reason', req: 1 })}${F('Remarks', 'remarks', { t: 'textarea', full: 1 })}</div><p class="muted sm">Workflow: Transfer request → Admissions Head review → Approve / Reject → Branch updated. Allowed at any lifecycle stage.</p>`,
+    body: `<input type="hidden" name="id" value="${l.id}"><div class="fgrid">${F('Current branch', 'from', { v: branchName(l.branch), dis: 1 })}${F('Requested branch', 'to', { opts: S.branches.filter((b) => b.id !== l.branch && !b.archived && (b.status === 'Operating' || mine.includes(b.id))).map((b) => [b.id, b.name + (mine.includes(b.id) ? ' (your branch – moves now)' : '')]), blank: 'Select branch', req: 1 })}${F('Transfer reason', 'reason', { opts: ['Family relocating', 'Closer to home', 'Programme not offered at current branch', 'Schedule preference', 'Other'], blank: 'Select reason', req: 1 })}${F('Remarks', 'remarks', { t: 'textarea', full: 1 })}</div><p class="muted sm">${mine.length ? 'Moving to one of your own branches happens straight away and the lead stays with you. ' : ''}Other branches: Transfer request → Admissions Head review → Approve / Reject → Branch updated. Allowed at any lifecycle stage.</p>`,
   };
 };
 SUB.transfer = (d, f) => {
   if (!need(f, d, ['to', 'reason'])) return;
   const l = leadById(d.id);
+  if (ownMoveBranches(l).includes(d.to)) {
+    // Both branches are this counsellor's: move now, no approval, the lead stays with them
+    const from = l.branch;
+    l.branch = d.to;
+    S.opps.forEach((o) => {
+      if (o.lead === l.id) o.branch = l.branch; // same as an approved transfer
+    });
+    addEv(l, 'sys', 'Moved ' + branchName(from) + ' → ' + branchName(l.branch) + ' by ' + me().name + ' (both branches are theirs) – ' + d.reason + (d.remarks ? ' – ' + d.remarks : ''));
+    addAudit('Lead moved between own branches', l.id, branchName(from) + ' → ' + branchName(l.branch));
+    closeModal();
+    toast('Lead moved to ' + branchName(l.branch) + ' – still assigned to you', 'ok');
+    return;
+  }
   if (S.approvals.find((a) => a.type === 'Branch Transfer' && a.status === 'Pending' && a.payload.lead === l.id)) {
     toast('A transfer request for this lead is already pending', 'warn');
     return;
