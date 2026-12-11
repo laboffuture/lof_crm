@@ -25,7 +25,7 @@ import { sendEmail } from '../integrations/gcal-email';
 export const auth = new Hono<AppEnv>();
 
 const MAX_FAILS = 5,
-  LOCK_MIN = 15;
+  LOCK_MIN = 5;
 const GENERIC = 'Incorrect e-mail or password, or the account is temporarily locked';
 const COMMON = ['password', 'welcome', 'qwerty', 'letmein', 'admin', 'labofuture', 'changeme', '123456', 'iloveyou'];
 
@@ -70,8 +70,8 @@ auth.post('/login', async (c) => {
     .toLowerCase();
   if (!email || !body.password) throw new HttpError(400, 'E-mail and password are required');
   const ip = clientIp(c.req.raw);
-  if (!(await allow(c.env, 'login-ip:' + ip, 30, 900)) || !(await allow(c.env, 'login-email:' + email, 10, 900))) {
-    throw new HttpError(429, 'Too many sign-in attempts – wait 15 minutes and try again');
+  if (!(await allow(c.env, 'login-ip:' + ip, 30, 300)) || !(await allow(c.env, 'login-email:' + email, 10, 300))) {
+    throw new HttpError(429, 'Too many sign-in attempts – wait 5 minutes and try again');
   }
   const row = await c.env.DB.prepare('SELECT * FROM staff_auth WHERE email=?').bind(email).first<any>();
   if (!row) {
@@ -89,7 +89,7 @@ auth.post('/login', async (c) => {
       c.env,
       row.staff_id,
       'Access',
-      `Sign-in failed (${why}) from ${ip}${lock ? ' – account locked for 15 minutes' : ''}`,
+      `Sign-in failed (${why}) from ${ip}${lock ? ` – account locked for ${LOCK_MIN} minutes` : ''}`,
     );
   };
   if (!(await verifyPassword(body.password, row.password_hash))) {
