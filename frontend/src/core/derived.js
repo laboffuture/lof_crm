@@ -53,7 +53,7 @@ function eligibility(st, branch, prog, cat) {
         L = load(s.id),
         w = lw(cat);
       let why = '';
-      if (R.branchElig && s.branch !== branch) why = 'Different branch';
+      if (R.branchElig && !staffBranches(s).includes(branch)) why = 'Different branch';
       else if (R.programRouting && prog && !s.programs.includes(prog)) why = 'Programme not handled';
       else if (s.avail !== 'Available' && R.absence.indexOf('Skip') === 0) why = 'On leave / unavailable';
       else if (L.w + w > s.max) why = 'Workload limit (' + L.w + ' + ' + w + ' > ' + s.max + ')';

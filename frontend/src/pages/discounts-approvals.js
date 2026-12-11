@@ -412,7 +412,7 @@ ACT.trPick = () => {
   if (v) openModal('transfer', { id: v });
 };
 PAGES.reassign = () => {
-  const cs = S.staff.filter((s) => s.role === 'Counsellor' && inScope(s.branch));
+  const cs = S.staff.filter((s) => s.role === 'Counsellor' && staffBranches(s).some(inScope));
   const un = leadScope().filter((l) => !l.cslr && l.status === 'Open');
   const direct = can('reassignment', 'E');
   const reqs = S.approvals.filter((a) => a.type === 'Counsellor Reassignment' && inScope(a.branch));

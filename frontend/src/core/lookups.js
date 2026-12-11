@@ -4,10 +4,15 @@ const staffName = (id) => (id ? ((S && S.staff.find((s) => s.id === id)) || { na
 const branchName = (id) =>
   (S ? S.branches.find((b) => b.id === id) : null) ? S.branches.find((b) => b.id === id).name : id;
 const me = () => S.staff.find((s) => s.id === S.user);
+/** Home branch plus additional branches (counsellors covering several branches). */
+function staffBranches(s) {
+  if (!s) return [];
+  return [...new Set([s.branch, ...(Array.isArray(s.extra) ? s.extra : [])].filter(Boolean))];
+}
 const roleScope = (u) =>
   u.role === 'Management' || u.role === 'System Administrator'
     ? S.branches.map((b) => b.id)
-    : S.scope[u.id] || [u.branch];
+    : [...new Set([...(S.scope[u.id] || [u.branch]), ...staffBranches(u)])];
 const myScope = () => roleScope(me());
 let inScope = (b) => myScope().includes(b);
 /** Rights that always apply on top of Roles & Permissions (same list as the server). */
