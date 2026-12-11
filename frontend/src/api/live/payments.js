@@ -88,7 +88,7 @@ MODALS.plink = function (m) {
       money(l.amount, l.currency) +
       (l.provider ? ' via <b>' + esc(INTEG_LABEL[l.provider] || l.provider) + '</b>' : '') +
       '. ' +
-      (l.opp
+      (l.opp || l.kind === 'walk-in'
         ? 'The student is enrolled when the payment is confirmed.'
         : 'The payment is recorded automatically after confirmation.') +
       (l.expiresAt ? ' Valid until ' + esc(fDT(l.expiresAt)) + '.' : '') +
