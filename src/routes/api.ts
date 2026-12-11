@@ -649,7 +649,8 @@ function checkLiveCheckoutOrigin(c: Context<AppEnv>) {
   const origin = c.req.header('Origin');
   if (c.env.EASEBUZZ_ENV !== 'prod' || !origin || !URL.canParse(c.env.APP_BASE_URL)) return;
   const checkoutOrigin = new URL(c.env.APP_BASE_URL).origin;
-  if (origin !== checkoutOrigin) {
+  // OpenLiteSpeed can repeat Origin, which the runtime joins with commas.
+  if (!origin.split(',').every((value) => value.trim() === checkoutOrigin)) {
     throw new HttpError(409, `Live checkout is configured for ${checkoutOrigin}. Open the CRM at its configured address, or use Easebuzz sandbox for local testing.`);
   }
 }
