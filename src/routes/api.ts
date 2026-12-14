@@ -43,7 +43,7 @@ import { catalogue, LmsError, studentLookup } from '../integrations/lms';
 import { prepareLmsOrder, studentEmailKey } from '../domain/lms-orders';
 import { sandboxIdentity } from '../domain/sandbox-checkout';
 import { dispatch } from '../jobs';
-import { modeFor } from '../integrations/base';
+import { modeFor, writeLog } from '../integrations/base';
 import { sandboxPaymentRecords, sandboxPaymentViewEnabled } from '../domain/easebuzz-payments';
 import { clickToCall } from '../integrations/exotel';
 import { gupshupPaymentTemplates, sendGupshupPaymentLink, sendGupshupTemplate } from '../integrations/gupshup';
@@ -645,19 +645,42 @@ api.get('/payments/:id/:file{(?:invoice|receipt)\\.pdf}', async (c) => {
   });
 });
 
-function checkLiveCheckoutOrigin(c: Context<AppEnv>) {
+async function checkLiveCheckoutOrigin(c: Context<AppEnv>) {
   const origin = c.req.header('Origin');
   if (c.env.EASEBUZZ_ENV !== 'prod' || !origin || !URL.canParse(c.env.APP_BASE_URL)) return;
   const checkoutOrigin = new URL(c.env.APP_BASE_URL).origin;
   // OpenLiteSpeed can repeat Origin, which the runtime joins with commas.
-  if (!origin.split(',').every((value) => value.trim() === checkoutOrigin)) {
+  const requestOrigins = origin.split(',').map((value) => value.trim());
+  const proxyOrigin = checkoutOrigin.replace(/^https:/, 'http:');
+  const referer = c.req.header('Referer');
+  const refererOrigin = referer && URL.canParse(referer) ? new URL(referer).origin : undefined;
+  // The local Worker proxy can rewrite both Origin and Referer to HTTP.
+  if (
+    proxyOrigin !== checkoutOrigin &&
+    c.req.header('Sec-Fetch-Site') === 'same-origin' &&
+    (refererOrigin === checkoutOrigin ||
+      (refererOrigin === proxyOrigin && c.req.header('X-Forwarded-Proto') === 'https')) &&
+    requestOrigins.every((value) => value === checkoutOrigin || value === proxyOrigin)
+  ) return;
+  if (!requestOrigins.every((value) => value === checkoutOrigin)) {
+    const received = requestOrigins.map((value) =>
+      /^(?:https?:\/\/[\w.:[\]-]+\/?|null)$/i.test(value) ? value : '[invalid origin]',
+    );
+    const diagnostic = { expected: checkoutOrigin, received };
+    const error = 'Live checkout origin mismatch';
+    console.warn(error, diagnostic);
+    await writeLog(c.env, {
+      integration: 'checkout', direction: 'in', operation: 'checkout.origin-mismatch',
+      mode: 'live', method: c.req.method, status: 409, ok: false, error,
+      request: JSON.stringify(diagnostic),
+    });
     throw new HttpError(409, `Live checkout is configured for ${checkoutOrigin}. Open the CRM at its configured address, or use Easebuzz sandbox for local testing.`);
   }
 }
 
 api.post('/payments/links', async (c) => {
   need(c, 'payments', 'C');
-  checkLiveCheckoutOrigin(c);
+  await checkLiveCheckoutOrigin(c);
   const { enrollmentId, amount } = await c.req.json<{ enrollmentId: string; amount?: number }>();
   const repo = c.get('repo');
   const e = await repo.get<any>('enrollment', enrollmentId);
@@ -677,7 +700,7 @@ api.post('/payments/links', async (c) => {
 api.post('/payments/walk-in-link', async (c) => {
   need(c, 'enrollments', 'C');
   need(c, 'payments', 'C');
-  checkLiveCheckoutOrigin(c);
+  await checkLiveCheckoutOrigin(c);
   const raw = await c.req.text();
   if (raw.length > 400_000) throw new HttpError(413, 'Too much data');
   let body;
@@ -719,7 +742,7 @@ api.get('/payments/links', async (c) => {
 api.post('/opps/:id/payment-link', async (c) => {
   const u = c.get('user');
   if (!canShareOppLink(c.get('perms'), u)) throw new HttpError(403, `${u.role} cannot share payment links`);
-  checkLiveCheckoutOrigin(c);
+  await checkLiveCheckoutOrigin(c);
   const repo = c.get('repo');
   const opp = await repo.get<any>('opp', c.req.param('id'));
   if (!opp) throw new HttpError(404, 'Opportunity not found');
