@@ -53,14 +53,14 @@ never saved to disk; only a hash goes into the database). It then:
 It is safe to run again for every update – existing data, logins and secrets are kept.
 
 > Prefer to run the steps yourself? `CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… ADMIN_EMAIL=… ADMIN_PASSWORD=… node scripts/cf-deploy.mjs`
-> Add `--data demo` for a trial with sample data, `--env staging` for a separate test copy.
+> Add `--data demo` to seed sample data on first setup.
 
 ## 2b. Or deploy from GitHub (no software on your computer)
 
 1. Create a **private** repository and upload the unzipped folder.
 2. Repository → Settings → Secrets and variables → Actions → *New repository secret*:
    `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`.
-3. Actions → **Deploy to Cloudflare** → *Run workflow* (choose production or staging, and masters or demo data).
+3. Actions → **Deploy to Cloudflare** → *Run workflow* (choose masters or demo data).
 4. The log ends with `✔ LOF CRM is live at https://…`.
 5. After the first run, delete the `ADMIN_PASSWORD` secret – it is no longer needed.
 

@@ -324,8 +324,8 @@ PAGES.wizard = function (rt) {
         );
       },
     );
-    h = h.replace('>Complete enrolment</button>', '>' + ic('link') +
-      (sandbox ? ' Save and create sandbox link' : ' Create payment link') + '</button>');
+    if (w.linkSaving) h = h.replace('data-act="wizNext"', 'data-act="wizNext" aria-busy="true"');
+    h = h.replace('>Complete enrolment</button>', '>' + wizLinkButtonContent(sandbox, w.linkSaving) + '</button>');
   }
   return h;
 };
@@ -352,6 +352,11 @@ wizSaved = function (w) {
       if (S === owner && error.message !== 'Signed out') toast(error.message + ' Retry under Payments → Collect.', 'err');
     });
 };
+function wizLinkButtonContent(sandbox, saving) {
+  if (saving) return '<span class="btn-spinner" aria-hidden="true"></span> Creating payment link…';
+  return ic('link') + (sandbox ? ' Save and create sandbox link' : ' Create payment link');
+}
+
 SUB.wizLink = function (d, f) {
   var w = S.wiz;
   if (!w || !w.viaLink || !w.fee || w.linkSaving) return;
@@ -367,12 +372,24 @@ SUB.wizLink = function (d, f) {
     return;
   }
   var amount = plan === 'full' ? c.total : sch[0].amt;
-  var btn = document.querySelector('[data-act="wizNext"]');
-  if (btn) btn.disabled = true;
+  const btn = document.querySelector('[data-act="wizNext"]');
   const state = S;
   const saved = new Map();
   w.linkSaving = true;
-  flush()
+  if (btn) {
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
+    btn.innerHTML = wizLinkButtonContent(false, true);
+  }
+  // Draft creation claims IDs synchronously. Let the browser paint the busy button first.
+  return new Promise((resolve) => {
+    const fallback = setTimeout(resolve, 100);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      clearTimeout(fallback);
+      resolve();
+    }));
+  })
+    .then(() => flush())
     .then(function () {
       if (S !== state || S.wiz !== w) return;
       let changes = !oppId && w.walkInLinkDraft;
@@ -415,7 +432,12 @@ SUB.wizLink = function (d, f) {
     })
     .finally(function () {
       w.linkSaving = false;
-      if (btn) btn.disabled = false;
+      if (S !== state || S.wiz !== w || S.route.page !== 'wizard') return;
+      const currentButton = document.querySelector('[data-act="wizNext"]');
+      if (!currentButton) return;
+      currentButton.disabled = false;
+      currentButton.removeAttribute('aria-busy');
+      currentButton.innerHTML = wizLinkButtonContent(false, false);
     });
 };
 // Admissions board and decisions list: "Payment link" next to each "Enrol" button (same flow as the opportunity page)
