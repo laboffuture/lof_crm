@@ -54,14 +54,29 @@ describe('production walk-in payment link', () => {
     t.env.APP_ENV = 'production';
     const form = await walkInForm();
     const token = await t.login(USERS.admin);
-    const create = (origin: string) => t.call('POST', '/api/v1/payments/walk-in-link', {
-      token, headers: { Origin: origin }, body: { changes: form.changes },
+    const create = (origin: string, browserHeaders?: Record<string, string>) => t.call('POST', '/api/v1/payments/walk-in-link', {
+      token, headers: { Origin: origin, ...browserHeaders }, body: { changes: form.changes },
     });
     const mismatched = await create('http://localhost:8787');
     expect(mismatched.status).toBe(409);
     expect(mismatched.body.error).toContain(t.env.APP_BASE_URL);
+    const logs = await t.call('GET', '/api/v1/testing/logs?ok=0', { token });
+    expect(logs.status).toBe(200);
+    const [log] = logs.body.items;
+    expect(log).toMatchObject({ integration: 'checkout', operation: 'checkout.origin-mismatch', status: 409 });
+    const detail = await t.call('GET', `/api/v1/testing/logs/${log.id}`, { token });
+    expect(detail.status).toBe(200);
+    expect(JSON.parse(detail.body.request)).toEqual({ expected: t.env.APP_BASE_URL, received: ['http://localhost:8787'] });
+    const proxyOrigin = t.env.APP_BASE_URL.replace(/^https:/, 'http:');
+    const browserHeaders = { 'Sec-Fetch-Site': 'same-origin', Referer: t.env.APP_BASE_URL + '/' };
+    expect((await create(proxyOrigin)).status).toBe(409);
+    expect((await create(proxyOrigin, { ...browserHeaders, Referer: proxyOrigin + '/' })).status).toBe(409);
+    expect((await create('http://localhost:8787', browserHeaders)).status).toBe(409);
     expect(await t.sql('SELECT id FROM payment_links WHERE enrollment_id=?', form.e.id)).toHaveLength(0);
-    const [first, retry] = await Promise.all([create(t.env.APP_BASE_URL), create(t.env.APP_BASE_URL)]);
+    const [first, retry] = await Promise.all([
+      create(proxyOrigin, { ...browserHeaders, Referer: proxyOrigin + '/', 'X-Forwarded-Proto': 'https' }),
+      create(`${t.env.APP_BASE_URL}, ${proxyOrigin}`, browserHeaders),
+    ]);
     expect(first.status).toBe(201);
     expect(retry.status).toBe(201);
     expect(first.body).toMatchObject({ id: retry.body.id, kind: 'walk-in', sandbox: false, enrollmentId: form.e.id });

@@ -97,8 +97,7 @@ Everything the console creates is flagged as test data, hidden from other users,
 
 or run the GitHub Actions workflow *Deploy to Cloudflare*. Both check TypeScript types, create the database and queues if
 missing, apply new migrations, keep existing secrets and data, create the first administrator, and check `/health`.
-Staging: add `--env staging` (forced mock mode, own database). Set `APP_BASE_URL` to the public URL when you use a
-custom domain – webhook and payment return URLs are built from it.
+Set `APP_BASE_URL` to the public CRM URL when deploying to a different hostname – webhook and payment return URLs are built from it.
 
 ## Checking the data
 

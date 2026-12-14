@@ -189,7 +189,7 @@ PAGES.wizard = (rt) => {
       ],
     )}</div></div>`;
   }
-  const blocked = w.checking || w.pendingSave || (w.step === 2 && w.creditConflict);
+  const blocked = w.checking || w.pendingSave || w.linkSaving || (w.step === 2 && w.creditConflict);
   const nav = `<div class="row" style="margin-top:16px;justify-content:space-between"><span>${w.step > 1 ? `<button class="btn" data-act="wizBack"${w.pendingSave ? ' disabled' : ''}>Back</button>` : ''}</span><span class="row"><button class="btn ghost" data-act="wizCancel"${w.pendingSave ? ' disabled' : ''}>Cancel</button><button class="btn primary" data-act="wizNext"${blocked ? ' disabled' : ''}>${w.step === 3 ? 'Complete enrolment' : 'Continue'}</button></span></div>`;
   const status = w.orderProblem
     ? `<div class="banner" id="wiz-order-error" role="alert" tabindex="-1">${esc(w.orderProblem)}</div>`

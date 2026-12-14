@@ -33,7 +33,7 @@ crons = ["*/5 * * * *"]
 
 [vars]
 APP_ENV = "production"
-APP_BASE_URL = "https://crm.labofuture.example"
+APP_BASE_URL = "https://crm.laboffuture.com"
 # "auto": an integration runs live when it is enabled in Configuration AND its secrets are set; otherwise mock.
 # "mock": force every integration to mock (staging / demos / tests).
 INTEGRATION_MODE = "auto"
@@ -53,7 +53,7 @@ TELR_STORE_ID = ""
 TELR_TEST_MODE = "1"
 RAZORPAY_KEY_ID = ""
 PAYMENTS_INR_PROVIDER = "easebuzz"          # legacy compatibility; new checkouts always use Easebuzz
-EASEBUZZ_ENV = "test"                     # prod requires separately activated live credentials
+EASEBUZZ_ENV = "prod"                     # requires separately activated live credentials
 ERPNEXT_URL = ""
 ERPNEXT_COMPANY = "Lab of Future"
 ERPNEXT_PAID_TO_AED = ""
@@ -67,22 +67,3 @@ GCAL_CALENDAR_ID = ""
 # EXOTEL_API_KEY, EXOTEL_API_TOKEN,
 # EXOTEL_WEBHOOK_TOKEN, LMS_TOKEN, TELR_AUTH_KEY, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET,
 # EASEBUZZ_KEY, EASEBUZZ_SALT, ERPNEXT_API_KEY, ERPNEXT_API_SECRET, GCAL_SERVICE_ACCOUNT_JSON
-
-[env.staging]
-name = "lof-crm-staging"
-vars = { APP_ENV = "staging", INTEGRATION_MODE = "mock", ALLOW_IMPERSONATION = "true", APP_BASE_URL = "https://lof-crm-staging.workers.dev", MFA_REQUIRED_ROLES = "System Administrator,Management", SESSION_IDLE_MINUTES = "60" }
-# Bindings are not inherited by environments – staging gets its own database and queue
-[[env.staging.d1_databases]]
-binding = "DB"
-database_name = "lof_crm_staging"
-database_id = "REPLACE_WITH_STAGING_D1_DATABASE_ID"   # wrangler d1 create lof_crm_staging
-migrations_dir = "migrations"
-
-[[env.staging.queues.producers]]
-binding = "JOBS"
-queue = "lof-crm-jobs-staging"
-
-[[env.staging.queues.consumers]]
-queue = "lof-crm-jobs-staging"
-max_batch_size = 10
-max_retries = 3
