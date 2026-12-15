@@ -17,8 +17,8 @@ if (!file) { console.error('Usage: node scripts/restore-backup.mjs <backup.json>
 const b = JSON.parse(readFileSync(file, 'utf8'));
 if (b.format !== 'lof-crm-backup/1') { console.error('Not a LOF CRM backup (format lof-crm-backup/1 expected)'); process.exit(1); }
 
-const BUSINESS = ['lead', 'opp', 'approval', 'student', 'enrollment', 'payment', 'moodle_sync', 'refund', 'task', 'call', 'comm'];
-const ORDER = ['branch', 'program', 'fee', 'discount', 'staff', 'lead', 'opp', 'approval', 'student', 'enrollment', 'payment', 'moodle_sync', 'refund', 'task', 'call', 'comm', 'notification', 'audit'];
+const BUSINESS = ['lead', 'opp', 'approval', 'student', 'enrollment', 'payment', 'moodle_sync', 'refund', 'task', 'call', 'comm', 'item', 'sale'];
+const ORDER = ['branch', 'program', 'fee', 'discount', 'staff', 'lead', 'opp', 'approval', 'student', 'enrollment', 'payment', 'moodle_sync', 'refund', 'task', 'call', 'comm', 'item', 'sale', 'notification', 'audit'];
 const q = (v) => (v == null ? 'NULL' : "'" + String(v).replace(/'/g, "''") + "'");
 const branchIndex = {};
 for (const d of b.docs) if (d.type === 'lead' || d.type === 'enrollment') branchIndex[d.type + ':' + d.id] = d.data.branch;
@@ -46,6 +46,10 @@ for (const s of b.sequences) {
   const v = Math.floor(Number(s.value));
   if (!Number.isFinite(v) || !/^[\w-]+$/.test(String(s.name))) { console.error('Invalid sequence in backup: ' + JSON.stringify(s)); process.exit(1); }
   out.push(`INSERT INTO sequences (name,value) VALUES (${q(s.name)},${v}) ON CONFLICT(name) DO UPDATE SET value=MAX(value,excluded.value);`);
+}
+for (const s of b.itemStock || []) {
+  if (!Number.isInteger(s.qty) || s.qty < 0) { console.error('Invalid stock in backup: ' + JSON.stringify(s)); process.exit(1); }
+  out.push(`INSERT OR REPLACE INTO item_stock (item_id,branch,qty) VALUES (${q(s.item_id)},${q(s.branch)},${s.qty});`);
 }
 console.log(out.join('\n'));
 if (big) console.error(`${big} record(s) may be too large for one statement – see warnings above`);

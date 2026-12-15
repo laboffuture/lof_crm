@@ -77,6 +77,7 @@
     "api/live/payment-cancellation.js",
     "api/live/activity-feedback.js",
     "api/live/opp-comms.js",
+    "api/live/item-sell.js",
     "api/start.js"
   ]
 }

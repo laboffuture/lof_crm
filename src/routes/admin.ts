@@ -155,10 +155,11 @@ admin.get('/db/backup', async (c) => {
   const u = c.get('user');
   if (!(await allow(c.env, 'backup:' + u.id, 5, 3600))) throw new HttpError(429, 'Too many backups – try again later');
   // One batch = one transaction, so record numbers and their counters are a consistent snapshot
-  const [docs, settings, sequences] = await c.env.DB.batch<any>([
+  const [docs, settings, sequences, stock] = await c.env.DB.batch<any>([
     c.env.DB.prepare('SELECT type, id, is_test, version, created_at, updated_at, updated_by, data FROM docs ORDER BY type, id'),
     c.env.DB.prepare("SELECT key, updated_at, updated_by, data FROM settings WHERE key <> 'smtp_pass' ORDER BY key"), // the SMTP password never leaves the server
     c.env.DB.prepare('SELECT name, value FROM sequences ORDER BY name'),
+    c.env.DB.prepare('SELECT item_id, branch, qty FROM item_stock ORDER BY item_id, branch'),
   ]);
   const body = {
     format: 'lof-crm-backup/1', exportedAt: new Date().toISOString(), exportedBy: u.name,
@@ -166,6 +167,7 @@ admin.get('/db/backup', async (c) => {
     docs: (docs.results || []).map((r) => ({ ...r, data: JSON.parse(r.data) })),
     settings: (settings.results || []).map((r) => ({ ...r, data: scrubSettings(r.key, JSON.parse(r.data)) })),
     sequences: sequences.results || [],
+    itemStock: stock.results || [],
   };
   await addAudit(c.get('repo'), 'Data backup downloaded', 'Database', `${body.docs.length} records, ${body.settings.length} settings`);
   return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json', 'content-disposition': `attachment; filename="lof-crm-backup-${body.exportedAt.slice(0, 10)}.json"`, 'cache-control': 'no-store' } });
