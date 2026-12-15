@@ -1,0 +1,275 @@
+// Item Sell: Reception sells items from branch stock with a GST invoice; Management looks on; stock can never go below
+// zero, a repeated click never sells twice, and invoice numbers run without gaps.
+import { describe, it, expect, beforeEach } from 'vitest';
+import { setup, USERS, doc, type TestCtx } from '../helpers/app';
+import { financialYear, inWords, saleTotals } from '../../src/domain/item-sales';
+
+let t: TestCtx;
+const call = async (email: string, method: string, path: string, body?: any) =>
+  t.call(method, '/api/v1/sell' + path, { token: await t.login(email), body });
+const KIT = { name: 'Robotics Kit', sku: 'kit-rob-01', cat: 'DIY kits', hsn: '9503', price: 1850, reorder: 5 };
+const addItem = async (over: any = {}, open: any = { BLR: 10 }) => {
+  const r = await call(USERS.admin, 'POST', '/items', { ...KIT, ...over, open });
+  expect(r.status, r.text).toBe(201);
+  return r.body.item;
+};
+let n = 0;
+const sale = (lines: any[], total: number, over: any = {}) => ({
+  key: `checkout-key-${String(++n).padStart(6, '0')}`,
+  branch: 'BLR',
+  lines,
+  total,
+  customer: { name: 'Meghna Bhat' },
+  method: 'Cash',
+  ...over,
+});
+const stock = async (item: string, branch = 'BLR') =>
+  (await t.sql<any>('SELECT qty FROM item_stock WHERE item_id=? AND branch=?', item, branch))[0]?.qty ?? 0;
+
+beforeEach(async () => {
+  t = await setup();
+  await t.sql("UPDATE docs SET data=json_set(data,'$.gstin','29ABCDE1234F1Z5') WHERE type='branch' AND id='BLR'");
+  await t.sql("UPDATE docs SET branch='BLR', data=json_set(data,'$.branch','BLR') WHERE type='staff' AND id='S10'"); // Layla, Reception
+});
+
+describe('item sales', () => {
+  it('sells from stock: GST invoice, next number, stock taken, audited', async () => {
+    const i = await addItem();
+    expect(i).toMatchObject({ id: 'IT-001', sku: 'KIT-ROB-01' });
+    const r = await call(USERS.layla, 'POST', '/sales', sale([{ id: i.id, qty: 2 }], 4366));
+    expect(r.status, r.text).toBe(201);
+    const s = r.body.sale;
+    expect(s).toMatchObject({
+      taxable: 3700,
+      cgst: 333,
+      sgst: 333,
+      total: 4366,
+      status: 'Paid',
+      byName: 'Layla Haddad',
+    });
+    expect(s.no).toBe(`BLR/${financialYear(new Date().toISOString())}/0001`);
+    expect(s.no.length).toBeLessThanOrEqual(16);
+    expect(s.seller).toMatchObject({ gstin: '29ABCDE1234F1Z5', state: 'Karnataka', sc: '29' });
+    expect(s.words).toBe('INR Four Thousand Three Hundred Sixty Six Only');
+    expect(await stock(i.id)).toBe(8);
+    expect(await t.sql("SELECT id FROM docs WHERE type='audit' AND ref1=?", s.no)).toHaveLength(1);
+    const pdf = await call(USERS.layla, 'GET', `/sales/${s.id}/invoice.pdf`);
+    expect(pdf.status).toBe(200);
+    expect(pdf.text.startsWith('%PDF')).toBe(true);
+  });
+
+  it('never sells the same unit twice, and leaves no gap in the numbers when a sale fails', async () => {
+    const i = await addItem({}, { BLR: 3 });
+    const rs = await Promise.all(
+      [1, 2, 3, 4, 5].map(() => call(USERS.layla, 'POST', '/sales', sale([{ id: i.id, qty: 1 }], 2183))),
+    );
+    expect(rs.map((r) => r.status).sort()).toEqual([201, 201, 201, 409, 409]);
+    expect(rs.find((r) => r.status === 409)!.body.error).toMatch(/only 0 in stock/);
+    expect(await stock(i.id)).toBe(0);
+    const nos = rs
+      .filter((r) => r.status === 201)
+      .map((r) => r.body.sale.no.slice(-4))
+      .sort();
+    expect(nos).toEqual(['0001', '0002', '0003']);
+  });
+
+  it('takes nothing when one line of the cart is short', async () => {
+    const a = await addItem();
+    const b = await addItem({ sku: 'B-1', name: 'Goggles', price: 100 }, { BLR: 1 });
+    const r = await call(
+      USERS.layla,
+      'POST',
+      '/sales',
+      sale(
+        [
+          { id: a.id, qty: 1 },
+          { id: b.id, qty: 2 },
+        ],
+        2419,
+      ),
+    );
+    expect(r.status).toBe(409);
+    expect(r.body.error).toMatch(/Goggles: only 1 in stock/);
+    expect([await stock(a.id), await stock(b.id)]).toEqual([10, 1]);
+  });
+
+  it('a repeated click gives the same invoice', async () => {
+    const i = await addItem();
+    const s = sale([{ id: i.id, qty: 1 }], 2183);
+    const [a, b] = await Promise.all([call(USERS.layla, 'POST', '/sales', s), call(USERS.layla, 'POST', '/sales', s)]);
+    const c = await call(USERS.layla, 'POST', '/sales', s);
+    expect(new Set([a, b, c].map((r) => r.body.sale.no)).size).toBe(1);
+    expect(await stock(i.id)).toBe(9);
+  });
+
+  it('uses its own prices and stops when the screen showed another total', async () => {
+    const i = await addItem();
+    const r = await call(USERS.layla, 'POST', '/sales', sale([{ id: i.id, qty: 1, rate: 1 }], 1.18));
+    expect(r.status).toBe(409);
+    expect(r.body.error).toMatch(/price changed.*2,183\.00/);
+    expect(await stock(i.id)).toBe(10);
+  });
+
+  it('checks the customer, the payment and the cart', async () => {
+    const i = await addItem();
+    const bad = async (over: any) =>
+      (await call(USERS.layla, 'POST', '/sales', sale([{ id: i.id, qty: 1 }], 2183, over))).body.error;
+    expect(await bad({ customer: { name: ' ' } })).toMatch(/customer name/);
+    expect(await bad({ customer: { name: 'A', phone: 'abc' } })).toMatch(/valid phone/);
+    expect(await bad({ customer: { name: 'A', student: 'LOF-26-000001' } })).toMatch(/student of this branch/);
+    expect(await bad({ method: 'UPI' })).toMatch(/reference is required for UPI/);
+    expect(await bad({ method: 'Shells' })).toMatch(/payment method/);
+    expect(await bad({ lines: [{ id: i.id, qty: 1.5 }] })).toMatch(/whole numbers/);
+    expect(await bad({ lines: [{ id: i.id, qty: -1 }] })).toMatch(/whole numbers/);
+    expect(await bad({ lines: [] })).toMatch(/at least one item/);
+    expect(await bad({ branch: 'HYD' })).toMatch(/outside your branch access/);
+    expect(await bad({ branch: 'KRM' })).toMatch(/cannot be sold at this branch/);
+    expect(await stock(i.id)).toBe(10);
+  });
+
+  it('does not issue a tax invoice without a GSTIN', async () => {
+    const i = await addItem();
+    await t.sql("UPDATE docs SET data=json_set(data,'$.gstin','') WHERE type='branch' AND id='BLR'");
+    expect((await call(USERS.layla, 'GET', '')).body.branches[0].problem).toMatch(/no GSTIN/);
+    expect((await call(USERS.layla, 'POST', '/sales', sale([{ id: i.id, qty: 1 }], 2183))).body.error).toMatch(
+      /no GSTIN/,
+    );
+  });
+
+  it('keeps issued invoices as they were and stops selling inactive items', async () => {
+    const i = await addItem();
+    const s = (await call(USERS.layla, 'POST', '/sales', sale([{ id: i.id, qty: 1 }], 2183))).body.sale;
+    expect(
+      (await call(USERS.admin, 'PUT', '/items/' + i.id, { ...KIT, name: 'New name', price: 99, active: false })).status,
+    ).toBe(200);
+    expect((await doc(t, 'sale', s.id)).lines[0]).toMatchObject({ name: 'Robotics Kit', rate: 1850 });
+    expect((await call(USERS.layla, 'POST', '/sales', sale([{ id: i.id, qty: 1 }], 116.82))).body.error).toMatch(
+      /no longer for sale/,
+    );
+  });
+});
+
+describe('inventory', () => {
+  it('validates items and keeps SKUs unique', async () => {
+    const i = await addItem();
+    const bad = async (over: any) => (await call(USERS.admin, 'POST', '/items', { ...KIT, sku: 'X-1', ...over })).body;
+    expect(await bad({ sku: 'KIT-ROB-01' })).toMatchObject({
+      error: 'This SKU already exists',
+      details: { field: 'sku' },
+    });
+    expect((await bad({ hsn: '95' })).details.field).toBe('hsn');
+    expect((await bad({ price: 0 })).details.field).toBe('price');
+    expect((await bad({ open: { BLR: -2 } })).details.field).toBe('open_BLR');
+    const j = await addItem({ sku: 'X-2' });
+    expect((await call(USERS.admin, 'PUT', '/items/' + j.id, { ...KIT })).body.error).toMatch(/already exists/);
+    expect((await doc(t, 'item', i.id)).sku).toBe('KIT-ROB-01');
+  });
+
+  it('adds and reduces stock, never below zero', async () => {
+    const i = await addItem();
+    const adj = (b: any) => call(USERS.admin, 'POST', `/items/${i.id}/stock`, { branch: 'BLR', ...b });
+    expect((await adj({ kind: 'add', qty: '5', note: 'Delivery' })).body.qty).toBe(15);
+    expect((await adj({ kind: 'sub', qty: 16 })).body.error).toMatch(/current stock \(15\)/);
+    expect((await adj({ kind: 'sub', qty: 15 })).body.qty).toBe(0);
+    expect((await adj({ kind: 'add', qty: 1, branch: 'KRM' })).status).toBe(403);
+  });
+});
+
+describe('who can use it', () => {
+  it('Reception and System Administrator sell, Management only views, the others have no access', async () => {
+    const i = await addItem();
+    expect((await call(USERS.admin, 'POST', '/sales', sale([{ id: i.id, qty: 1 }], 2183))).status).toBe(201);
+    expect((await call(USERS.khalid, 'GET', '')).body.items).toHaveLength(1);
+    expect((await call(USERS.khalid, 'GET', '/sales')).body).toMatchObject({ count: 1, total: 2183, gst: 333 });
+    expect((await call(USERS.khalid, 'POST', '/sales', sale([{ id: i.id, qty: 1 }], 2183))).status).toBe(403);
+    expect((await call(USERS.khalid, 'POST', '/items', KIT)).status).toBe(403);
+    expect(
+      (await call(USERS.khalid, 'POST', `/items/${i.id}/stock`, { branch: 'BLR', kind: 'add', qty: 1 })).status,
+    ).toBe(403);
+    for (const who of [USERS.priya, USERS.hassan, USERS.deepa]) {
+      expect((await call(who, 'GET', '')).status).toBe(403);
+      expect((await call(who, 'GET', '/sales')).status).toBe(403);
+    }
+  });
+
+  it('Reception sees stock and price but cannot add, change or delete items, prices or stock', async () => {
+    const i = await addItem();
+    expect((await call(USERS.layla, 'GET', '')).body.items[0]).toMatchObject({ price: 1850, stock: { BLR: 10 } });
+    expect((await call(USERS.layla, 'POST', '/sales', sale([{ id: i.id, qty: 1 }], 2183))).status).toBe(201);
+    for (const who of [USERS.layla, USERS.khalid]) {
+      expect((await call(who, 'POST', '/items', { ...KIT, sku: 'X-9' })).status).toBe(403);
+      expect((await call(who, 'PUT', `/items/${i.id}`, { ...KIT, price: 1 })).status).toBe(403);
+      expect((await call(who, 'DELETE', `/items/${i.id}`)).status).toBe(403);
+      expect((await call(who, 'POST', `/items/${i.id}/stock`, { branch: 'BLR', kind: 'add', qty: 1 })).status).toBe(403);
+    }
+    expect((await doc(t, 'item', i.id)).price).toBe(1850);
+    expect(await stock(i.id)).toBe(9);
+  });
+
+  it('the System Administrator deletes an item; its invoices stay', async () => {
+    const i = await addItem();
+    const s = (await call(USERS.layla, 'POST', '/sales', sale([{ id: i.id, qty: 1 }], 2183))).body.sale;
+    expect((await call(USERS.admin, 'DELETE', `/items/${i.id}`)).status).toBe(200);
+    expect((await call(USERS.layla, 'GET', '')).body.items).toEqual([]);
+    expect(await t.sql('SELECT * FROM item_stock WHERE item_id=?', i.id)).toEqual([]);
+    expect((await call(USERS.layla, 'GET', '/sales')).body.sales[0].lines[0].name).toBe('Robotics Kit');
+    expect((await call(USERS.layla, 'GET', `/sales/${s.id}/invoice.pdf`)).status).toBe(200);
+    expect((await call(USERS.layla, 'POST', '/sales', sale([{ id: i.id, qty: 1 }], 2183))).status).toBe(409);
+    expect((await call(USERS.admin, 'DELETE', `/items/${i.id}`)).status).toBe(404);
+  });
+
+  it('shows Reception only the invoices of her branch, and searches them', async () => {
+    const i = await addItem();
+    const a = (await call(USERS.layla, 'POST', '/sales', sale([{ id: i.id, qty: 1 }], 2183))).body.sale;
+    await call(
+      USERS.layla,
+      'POST',
+      '/sales',
+      sale([{ id: i.id, qty: 1 }], 2183, { customer: { name: 'Suresh 100%' }, method: 'UPI', ref: 'UPI-77' }),
+    );
+    const find = async (q: string) => (await call(USERS.layla, 'GET', '/sales?q=' + encodeURIComponent(q))).body;
+    expect((await find('')).count).toBe(2);
+    expect((await find('meghna')).sales.map((s: any) => s.no)).toEqual([a.no]);
+    expect((await find('upi-77')).count).toBe(1);
+    expect((await find('%')).count).toBe(1);
+    await t.sql("UPDATE docs SET branch='HYD', data=json_set(data,'$.branch','HYD') WHERE type='staff' AND id='S10'");
+    expect((await find('')).count).toBe(0);
+    expect((await call(USERS.layla, 'GET', '/sales?branch=BLR')).status).toBe(403);
+    expect((await call(USERS.layla, 'GET', `/sales/${a.id}/invoice.pdf`)).status).toBe(403);
+  });
+});
+
+describe('records', () => {
+  it('follows a branch Short ID change and is part of the backup', async () => {
+    const i = await addItem();
+    await call(USERS.layla, 'POST', '/sales', sale([{ id: i.id, qty: 1 }], 2183));
+    const { renameBranch } = await import('../../src/domain/branch-rename');
+    const { Repo } = await import('../../src/lib/db');
+    await renameBranch(new Repo(t.env.DB, 'test'), 'BLR', 'BNG');
+    expect(await stock(i.id, 'BNG')).toBe(9);
+    const r = await call(USERS.admin, 'POST', '/sales', sale([{ id: i.id, qty: 1 }], 2183, { branch: 'BNG' }));
+    expect(r.body.sale.no).toMatch(/^BNG\/.*\/0002$/);
+    const b = await t.call('GET', '/api/v1/admin/db/backup', { token: await t.login(USERS.admin) });
+    const data = JSON.parse(b.text);
+    expect(data.itemStock).toEqual([{ item_id: i.id, branch: 'BNG', qty: 8 }]);
+    expect(data.docs.filter((d: any) => d.type === 'sale')).toHaveLength(2);
+  });
+
+  it('works out tax per line, the financial year and the amount in words', () => {
+    const x = saleTotals([
+      { qty: 3, rate: 33.33 },
+      { qty: 1, rate: 0.05 },
+    ]);
+    expect(x).toMatchObject({ taxable: 100.04, cgst: 9, sgst: 9, total: 118.04 });
+    expect(x.total).toBeCloseTo(
+      x.lines.reduce((a, l) => a + l.amt, 0),
+      2,
+    );
+    expect(financialYear('2026-03-31T18:00:00Z')).toBe('25-26'); // 23:30 in India
+    expect(financialYear('2026-03-31T18:31:00Z')).toBe('26-27'); // 1 April in India
+    expect(inWords(12345678.9)).toBe(
+      'INR One Crore Twenty Three Lakh Forty Five Thousand Six Hundred Seventy Eight and Ninety Paise Only',
+    );
+    expect(inWords(100)).toBe('INR One Hundred Only');
+  });
+});

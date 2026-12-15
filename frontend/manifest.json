@@ -80,6 +80,7 @@
     "api/live/activity-feedback.js",
     "api/live/opp-comms.js",
     "api/live/call-dashboard.js",
+    "api/live/item-sell.js",
     "api/start.js"
   ]
 }

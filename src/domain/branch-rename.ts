@@ -72,6 +72,11 @@ export async function renameBranch(repo: Repo, fromRaw: unknown, toRaw: unknown)
     db
       .prepare('UPDATE sequences SET name=? WHERE name=? AND NOT EXISTS (SELECT 1 FROM sequences WHERE name=?)')
       .bind('rc_' + to, 'rc_' + from, 'rc_' + to),
+    // Item Sell: stock and the invoice numbering (sale_OLD_26-27) move along; issued invoice numbers stay
+    db.prepare('UPDATE item_stock SET branch=? WHERE branch=?').bind(to, from),
+    db
+      .prepare('UPDATE sequences SET name=?||substr(name,?) WHERE substr(name,1,?)=?')
+      .bind(`sale_${to}_`, `sale_${from}_`.length + 1, `sale_${from}_`.length, `sale_${from}_`),
     // Counsellors who work at several branches
     db
       .prepare(
