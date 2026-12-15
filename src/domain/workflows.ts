@@ -617,7 +617,7 @@ export async function reopenTelrOrder(env: Env, repo: Repo, link: any) {
 }
 
 /** Marks a link paid and records the CRM payment exactly once (webhook, return URL or reconciliation). */
-export async function settleLink(env: Env, repo: Repo, linkId: string, info: { amount: number; txnRef: string; method: string }) {
+export async function settleLink(env: Env, repo: Repo, linkId: string, info: { amount: number; txnRef: string; method: string; bankRef?: string }) {
   const link = await env.DB.prepare('SELECT * FROM payment_links WHERE id=?').bind(linkId).first<any>();
   if (!link) throw new Error('Payment link not found');
   if (link.status === 'paid') return { already: true, paymentId: link.payment_id };
@@ -640,7 +640,10 @@ export async function settleLink(env: Env, repo: Repo, linkId: string, info: { a
       jobs = ready.jobs;
       amt = Math.min(amt, open);
     }
-    p = await recordPayment(repo, { enr: enrId, amt, method: info.method, ref: info.txnRef, by: 'Payment gateway', gateway: { provider: link.provider, link: linkId, ref: link.provider_ref, txn: info.txnRef } });
+    p = await recordPayment(repo, {
+      enr: enrId, amt, method: info.method, ref: info.txnRef, by: 'Payment gateway',
+      gateway: { provider: link.provider, link: linkId, ref: link.provider_ref, txn: info.txnRef, bankRef: info.bankRef },
+    });
   } catch (err) {
     // nothing was recorded – reopen the link so the gateway can retry
     await env.DB.prepare("UPDATE payment_links SET status=?, paid_at=NULL WHERE id=? AND payment_id IS NULL").bind(link.status, linkId).run();

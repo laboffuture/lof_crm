@@ -63,6 +63,9 @@ function paymentMethodLabel(payment) {
   const method = payment.method;
   return esc(method && method !== channel ? channel + ' · ' + method : channel);
 }
+function paymentBankTransactionId(payment) {
+  return esc(payment.gateway?.bankRef || '—');
+}
 function paymentRecordsForView() {
   const records = S.pay.filter((p) => !p.test || (S.paymentSandbox !== false && !enrById(p.enr)?.sandboxSource));
   return records.concat(S.checkoutPayments || []);

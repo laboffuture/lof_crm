@@ -191,10 +191,11 @@ it.each(environments.flatMap((env) => [
   };
   expect((await callback(link.body.id, amount)).status).toBe(200);
   expect((await callback(link.body.id, amount)).status).toBe(200);
-  expect((await history()).body).toMatchObject({ total: 1, items: [{ sandbox: true, status: 'paid', receipt: expect.stringMatching(/^RC-TEST-/) }] });
+  const branchReceipt = expect.stringMatching(/^RC-MUM-01-26-\d{4,}$/);
+  expect((await history()).body).toMatchObject({ total: 1, items: [{ sandbox: true, status: 'paid', receipt: branchReceipt }] });
   expect(await doc(t, 'enrollment', enrollment.id)).toMatchObject({ paid: amount, payStatus: term === 'PT1' ? 'Paid' : 'Partially paid' });
   expect(await repo.many('payment', 'ref1=?', [enrollment.id])).toEqual([expect.objectContaining({
-    enr: enrollment.id, stu: student.id, test: true, rc: expect.stringMatching(/^RC-TEST-/),
+    enr: enrollment.id, stu: student.id, test: true, rc: branchReceipt,
     gateway: expect.objectContaining({ provider: 'easebuzz-test' }),
   })]);
   expect(lmsRequests).toEqual([expect.objectContaining({
