@@ -72,6 +72,13 @@ export async function renameBranch(repo: Repo, fromRaw: unknown, toRaw: unknown)
     db
       .prepare('UPDATE sequences SET name=? WHERE name=? AND NOT EXISTS (SELECT 1 FROM sequences WHERE name=?)')
       .bind('rc_' + to, 'rc_' + from, 'rc_' + to),
+    // Counsellors who work at several branches
+    db
+      .prepare(
+        `UPDATE docs SET data=json_set(data,'$.extra',json((SELECT json_group_array(CASE WHEN value=? THEN ? ELSE value END) FROM json_each(docs.data,'$.extra')))), ${touch}
+         WHERE type='staff' AND EXISTS (SELECT 1 FROM json_each(docs.data,'$.extra') WHERE value=?)`,
+      )
+      .bind(from, to, repo.actor, from),
     repo.putSettingStmt('cfg', cfg),
     repo.putSettingStmt('scope', scope),
     repo.putSettingStmt('hist', hist),

@@ -52,7 +52,7 @@ REP.r21 = () => {
       cur = brCur(s.branch);
     return [
       s.name,
-      branchName(s.branch),
+      staffBranchNames(s),
       t.enr,
       a.enr,
       pctN(a.enr, t.enr) + '%',

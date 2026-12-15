@@ -90,7 +90,7 @@ CFG.routing = () => {
         'wlv',
         [
           { h: 'Counsellor', f: (s) => esc(s.name) },
-          { h: 'Branch', f: (s) => s.branch },
+          { h: 'Branch', f: (s) => esc(staffBranches(s).join(', ')) },
           { h: 'Programmes', f: (s) => esc(s.programs.join(', ')) },
           { h: 'Availability', f: (s) => bdg(s.avail, s.avail === 'Available' ? 'ok' : 'warn') },
           { h: 'Open', f: (s) => load(s.id).open, r: 1 },

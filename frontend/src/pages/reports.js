@@ -41,9 +41,9 @@ const RCs = () =>
   S.staff.filter(
     (s) =>
       s.role === 'Counsellor' &&
-      inScope(s.branch) &&
+      staffBranches(s).some(inScope) &&
       (!RF().cslr || s.id === RF().cslr) &&
-      (!RF().branch || s.branch === RF().branch),
+      (!RF().branch || staffBranches(s).includes(RF().branch)),
   );
 const RP = () =>
   S.pay.filter(
@@ -94,7 +94,7 @@ const REP = {
         const x = ls.filter((l) => l.cslr === s.id),
           cv = x.filter((l) => l.status === 'Converted').length,
           en = S.opps.filter((o) => o.stage === 'Enrolled' && x.find((l) => l.id === o.lead)).length;
-        return [s.name, s.branch, x.length, x.filter((l) => l.fc).length, cv, en, pct(cv, x.length), pct(en, x.length)];
+        return [s.name, staffBranches(s).join(', '), x.length, x.filter((l) => l.fc).length, cv, en, pct(cv, x.length), pct(en, x.length)];
       });
     return {
       cols: [
@@ -296,7 +296,7 @@ const REP = {
       const L = load(s.id);
       return [
         s.name,
-        s.branch,
+        staffBranches(s).join(', '),
         s.programs.join(', '),
         s.avail,
         L.open,

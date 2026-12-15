@@ -253,7 +253,7 @@ SUB.simCapture = (d, form) => {
     id: r.l.id,
     rows: r.rt.rows.map((x) => ({
       n: x.s.name,
-      b: x.s.branch,
+      b: staffBranchNames(x.s),
       why: x.why,
       w: x.L.w,
       max: x.s.max,

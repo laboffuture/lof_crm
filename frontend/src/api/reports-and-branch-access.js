@@ -28,10 +28,19 @@ function userAssignedBranches() {
       return b.id;
     });
   }
-  var base = typeof S !== 'undefined' && S && S.scope && Array.isArray(S.scope[u.id]) ? S.scope[u.id] : u.branch ? [u.branch] : [];
-  return base.concat((Array.isArray(u.extra) ? u.extra : []).filter(function (b) {
-    return base.indexOf(b) < 0;
-  }));
+  return roleScope(u);
+}
+
+/** Branch filter for staff limited to their own branches: the only branch they have, otherwise the one they
+ *  picked when it is theirs, otherwise '' (all their branches). */
+function ownBranchFilter(picked) {
+  var assigned = userAssignedBranches();
+  if (assigned.length === 1) return assigned[0];
+  return assigned.includes(picked) ? picked : '';
+}
+/** With a single branch the branch dropdown is replaced by a fixed badge. */
+function branchLocked() {
+  return !isBranchPrivileged() && userAssignedBranches().length < 2;
 }
 
 function userAssignedBranchNames() {
@@ -767,10 +776,9 @@ function setupReportExports() {
     var f = (typeof RF === 'function' ? RF() : S.rep && S.rep.f) || {};
 
     if (!isBranchPrivileged()) {
-      var userBr = userAssignedBranch();
-      if (f && userBr) f.branch = userBr;
+      f.branch = ownBranchFilter(f.branch);
       if (id === 'r1') {
-        reportName = 'Daily Collection Report – ' + (typeof branchName === 'function' ? branchName(userBr) : userBr);
+        reportName = 'Daily Collection Report – ' + (f.branch ? branchName(f.branch) : userAssignedBranchNames());
       }
     }
 
@@ -789,7 +797,7 @@ function setupReportExports() {
       );
 
     if (!isBranchPrivileged()) {
-      fParts.push('Location: ' + userAssignedBranchNames() + ' (Assigned Branch)');
+      fParts.push('Location: ' + (f.branch ? branchName(f.branch) : userAssignedBranchNames()) + ' (Assigned Branch)');
     } else {
       if (f.branch && typeof branchName === 'function') fParts.push('Branch: ' + branchName(f.branch));
       if (f.prog && typeof PNAME === 'function') fParts.push('Programme: ' + PNAME(f.prog));
@@ -1295,7 +1303,6 @@ function setupReportExports() {
     PAGES.reports = function (rt) {
       var isPriv = isBranchPrivileged();
       var isRec = isReceptionStaff();
-      var userBr = userAssignedBranch();
 
       if (!isPriv) {
         if (isRec) {
@@ -1307,7 +1314,7 @@ function setupReportExports() {
           }
         }
         S.rep.f = S.rep.f || {};
-        if (userBr) S.rep.f.branch = userBr;
+        S.rep.f.branch = ownBranchFilter(S.rep.f.branch);
       }
 
       var html = _origReportsPage.apply(this, arguments);
@@ -1356,7 +1363,7 @@ function setupReportExports() {
         }
 
         // Replace branch select with locked branch badge
-        html = html.replace(/<select name="branch"[\s\S]*?<\/select>/, branchLockedBadge());
+        if (branchLocked()) html = html.replace(/<select name="branch"[\s\S]*?<\/select>/, branchLockedBadge());
 
         // Update header title if on r1
         if (S.rep.id === 'r1') {
@@ -1543,17 +1550,12 @@ function setupBranchAccessControl() {
         var u = typeof me === 'function' ? me() : null;
         if (u) {
           S.dashF = S.dashF || {};
-          var assigned = userAssignedBranches();
-          if (assigned.length === 1) {
-            S.dashF.branch = assigned[0];
-          } else if (S.dashF.branch && !assigned.includes(S.dashF.branch)) {
-            S.dashF.branch = assigned[0] || '';
-          }
+          S.dashF.branch = ownBranchFilter(S.dashF.branch);
         }
       }
       var html = _origDashboard.apply(this, arguments);
       if (!isBranchPrivileged()) {
-        html = html.replace(/<select name="branch" data-change="dash"[\s\S]*?<\/select>/, branchLockedBadge());
+        if (branchLocked()) html = html.replace(/<select name="branch" data-change="dash"[\s\S]*?<\/select>/, branchLockedBadge());
         html = html.replace(
           /all permitted branches/,
           typeof esc === 'function' ? esc(userAssignedBranchNames()) : userAssignedBranchNames(),
@@ -1571,16 +1573,11 @@ function setupBranchAccessControl() {
         var u = typeof me === 'function' ? me() : null;
         if (u) {
           S.lf = S.lf || {};
-          var assigned = userAssignedBranches();
-          if (assigned.length === 1) {
-            S.lf.branch = assigned[0];
-          } else if (S.lf.branch && !assigned.includes(S.lf.branch)) {
-            S.lf.branch = assigned[0] || '';
-          }
+          S.lf.branch = ownBranchFilter(S.lf.branch);
         }
       }
       var html = _origLeads.apply(this, arguments);
-      if (!isBranchPrivileged()) {
+      if (branchLocked()) {
         html = html.replace(/<select name="branch" data-change="lf"[\s\S]*?<\/select>/, branchLockedBadge());
       }
       return html;
@@ -1595,16 +1592,11 @@ function setupBranchAccessControl() {
         var u = typeof me === 'function' ? me() : null;
         if (u) {
           S.apF = S.apF || {};
-          var assigned = userAssignedBranches();
-          if (assigned.length === 1) {
-            S.apF.branch = assigned[0];
-          } else if (S.apF.branch && !assigned.includes(S.apF.branch)) {
-            S.apF.branch = assigned[0] || '';
-          }
+          S.apF.branch = ownBranchFilter(S.apF.branch);
         }
       }
       var html = _origApprovals.apply(this, arguments);
-      if (!isBranchPrivileged()) {
+      if (branchLocked()) {
         html = html.replace(/<select name="branch" data-change="apF"[\s\S]*?<\/select>/, branchLockedBadge());
       }
       return html;
@@ -1707,9 +1699,7 @@ function setupBranchAccessControl() {
       var _origChgDash = CHG.dash;
       CHG.dash = function (el) {
         if (el.name === 'branch' && !isBranchPrivileged()) {
-          var assigned = userAssignedBranches();
-          S.dashF.branch =
-            assigned.length === 1 ? assigned[0] : assigned.includes(el.value) ? el.value : assigned[0] || '';
+          S.dashF.branch = ownBranchFilter(el.value);
           if (typeof render === 'function') render();
           return;
         }
@@ -1721,9 +1711,8 @@ function setupBranchAccessControl() {
       var _origChgLf = CHG.lf;
       CHG.lf = function (el) {
         if (el.name === 'branch' && !isBranchPrivileged()) {
-          var assigned = userAssignedBranches();
-          S.lf.branch =
-            assigned.length === 1 ? assigned[0] : assigned.includes(el.value) ? el.value : assigned[0] || '';
+          S.lf.branch = ownBranchFilter(el.value);
+          if (S.tbl.leads) S.tbl.leads.page = 1;
           if (typeof render === 'function') render();
           return;
         }
@@ -1735,9 +1724,7 @@ function setupBranchAccessControl() {
       var _origChgApF = CHG.apF;
       CHG.apF = function (el) {
         if (el.name === 'branch' && !isBranchPrivileged()) {
-          var assigned = userAssignedBranches();
-          S.apF.branch =
-            assigned.length === 1 ? assigned[0] : assigned.includes(el.value) ? el.value : assigned[0] || '';
+          S.apF.branch = ownBranchFilter(el.value);
           if (typeof render === 'function') render();
           return;
         }
@@ -1749,9 +1736,7 @@ function setupBranchAccessControl() {
       var _origChgRepF = CHG.repF;
       CHG.repF = function (el) {
         if (el.name === 'branch' && !isBranchPrivileged()) {
-          var assigned = userAssignedBranches();
-          S.rep.f.branch =
-            assigned.length === 1 ? assigned[0] : assigned.includes(el.value) ? el.value : assigned[0] || '';
+          S.rep.f.branch = ownBranchFilter(el.value);
           if (typeof render === 'function') render();
           return;
         }
@@ -1765,8 +1750,7 @@ function setupBranchAccessControl() {
     var _origRepClear = ACT.repClear;
     ACT.repClear = function () {
       if (!isBranchPrivileged()) {
-        var assigned = userAssignedBranches();
-        S.rep.f = { branch: assigned[0] || '' };
+        S.rep.f = { branch: ownBranchFilter('') };
         if (typeof render === 'function') render();
         return;
       }

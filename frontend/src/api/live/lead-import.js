@@ -437,7 +437,7 @@ window.lofLeadTemplate = function () {
       s.role === 'Counsellor' &&
       s.status !== 'Inactive' &&
       brs.some(function (b) {
-        return b[0] === s.branch;
+        return staffBranches(s).includes(b[0]);
       })
     );
   });
@@ -450,7 +450,7 @@ window.lofLeadTemplate = function () {
       progs[i] ? progs[i].name : '',
       cats[i] || '',
       srcs[i] || '',
-      cs[i] ? cs[i].name + ' (' + branchName(cs[i].branch) + ')' : '',
+      cs[i] ? cs[i].name + ' (' + staffBranchNames(cs[i]) + ')' : '',
       yn[i] || '',
     ]);
   }
