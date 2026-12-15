@@ -122,7 +122,7 @@ export async function loadBillingDoc(repo: Repo, paymentId: string, projection?:
 // ------------------------------------------------------------------------------------------------ PDF
 const INK = rgb(0.06, 0.09, 0.16), MUTED = rgb(0.38, 0.42, 0.48), RULE = rgb(0.86, 0.88, 0.91);
 const W = 595.28, H = 841.89, L = 48, R = W - 48;
-const bankTransactionLabel = 'Bank transaction ID';
+const bankTransactionLabel = 'Transaction ID';
 const historyColumns = [
   { title: 'Payment method', percent: 25, right: false },
   { title: bankTransactionLabel, percent: 19, right: false },
