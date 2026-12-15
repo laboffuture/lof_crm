@@ -195,6 +195,7 @@ PAGES.student = (rt) => {
               { h: 'Amount', f: (p) => money(p.amt, p.cur), r: 1 },
               { h: 'Method', f: paymentMethodLabel },
               { h: 'Reference', f: (p) => esc(p.ref) },
+              { h: 'Bank transaction ID', f: paymentBankTransactionId },
               { h: 'Status', f: (p) => bdg(p.status, 'info') + (p.gateway?.provider === 'easebuzz-test' ? ' ' + bdg('Sandbox', 'warn') : '') },
             ],
             pays,

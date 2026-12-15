@@ -128,6 +128,7 @@ PAGES.payCollect = () => {
             { h: 'Amount', f: (p) => money(p.amt, p.cur), r: 1 },
             { h: 'Method', f: paymentMethodLabel },
             { h: 'Reference', f: (p) => esc(p.ref) },
+            { h: 'Bank transaction ID', f: paymentBankTransactionId },
           ],
           paymentRecordsForView().filter((p) => p.stu === pick.stu && p.status !== 'Cancelled'),
           { all: 1 },
@@ -206,6 +207,7 @@ MODALS.receipt = (m) => {
   if (!p) return { title: 'Receipt unavailable', size: 'sm2', body: 'The payment record is unavailable.' };
   const e = paymentEnrolment(enrById(p.enr)),
     s = stuById(p.stu);
+  const bankRef = p.gateway?.bankRef;
   return {
     title: 'Receipt preview',
     size: 'sm2',
@@ -217,6 +219,7 @@ MODALS.receipt = (m) => {
         ['Student', esc(s.first + ' ' + s.last) + ' (' + s.id + ')'],
         ['Programme', esc(PNAME(e.prog))],
         ['Method', p.method + (p.ref && p.ref !== '—' ? ' · ' + esc(p.ref) : '')],
+        ...(bankRef ? [['Bank transaction ID', esc(bankRef)]] : []),
         ['Amount paid', `<b>${money(p.amt, p.cur)}</b>`],
         ['Balance after payment', money(Math.max(0, e.total - e.paid), e.cur)],
       ],
@@ -262,6 +265,7 @@ PAGES.payRecords = () => {
           { h: 'Amount', f: (p) => money(p.amt, p.cur), r: 1, s: (p) => toAED(p.amt, p.cur) },
           { h: 'Method', f: paymentMethodLabel },
           { h: 'Reference', f: (p) => esc(p.ref) },
+          { h: 'Bank transaction ID', f: paymentBankTransactionId },
           { h: 'Receipt', f: (p) => `<a data-act="receipt" data-id="${p.id}" class="mono">${p.rc}</a>` },
           {
             h: 'Status',

@@ -290,7 +290,8 @@ export async function recordPayment(
   if (!(p.amt > 0)) throw new Error('Amount must be greater than zero');
   if (p.amt > out + 0.005) throw new Error(`Amount exceeds the outstanding balance (${money(out, e.cur)})`);
   const id = p.id || (await repo.newId('pay'));
-  const rcN = repo.isTest || e.test ? 0 : await repo.next('rc_' + e.branch);
+  const sandboxWalkIn = e.uatCheckout === true && p.gateway?.provider === 'easebuzz-test';
+  const rcN = (repo.isTest || e.test) && !sandboxWalkIn ? 0 : await repo.next('rc_' + e.branch);
   const pay: any = {
     id, enr: e.id, stu: e.stu, amt: r2(p.amt), cur: e.cur, method: p.method, ref: p.ref || '—', at: p.at || nowIso(),
     rc: rcN ? `RC-${e.branch}-26-${String(rcN).padStart(4, '0')}` : `RC-TEST-${id}`, status: 'Recorded', by: p.by, branch: e.branch,

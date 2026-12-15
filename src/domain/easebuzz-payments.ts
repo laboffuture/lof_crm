@@ -84,6 +84,12 @@ export async function confirmEasebuzz(env: Env, txnid: string) {
   const paymentRef = transaction.easepayid || transaction.easebuzz_id;
   if (typeof paymentRef !== 'string' || !paymentRef)
     throw new HttpError(502, 'Easebuzz did not return a payment reference');
+  // Use the server-to-server result. The callback hash does not cover the bank reference.
+  const rawBankRef = transaction.bank_ref_num;
+  const candidate = typeof rawBankRef === 'string' || Number.isSafeInteger(rawBankRef) ? String(rawBankRef).trim() : '';
+  const bankRef = /^[a-z0-9][a-z0-9 ./_-]{0,63}$/i.test(candidate) &&
+    !/^(?:n[./ ]?a\.?|none|null|unavailable|not available|0+)$/i.test(candidate)
+    ? candidate : undefined;
   const repo = new Repo(env.DB, 'Payment gateway', !!link.is_test);
   // Explicit full-flow UAT orders may reach only the allowlisted UAT LMS. Finance remains suppressed.
   const paymentEnv = sandbox
@@ -93,6 +99,7 @@ export async function confirmEasebuzz(env: Env, txnid: string) {
   const result = await settleLink(paymentEnv, repo, link.id, {
     amount: Number(transaction.amount),
     txnRef: paymentRef,
+    bankRef,
     method: methods[transaction.mode] || 'Online',
   });
   return { link, sandbox, status: 'paid', ...result, jobs: result.jobs ?? [] };

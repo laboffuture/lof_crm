@@ -14,6 +14,7 @@ export interface GstSummary {
 }
 export interface BillingDoc {
   invoiceNo: string; receiptNo: string; issued: string; paidAt: string; due: string | null;
+  bankTransactionId?: string;
   cur: string; lines: DocLine[]; subtotal: number; taxLabel: string; tax: number; total: number;
   /** Tax lines on the invoice: one line (VAT / GST), or CGST and SGST when the branch has GST set. */
   taxes: { label: string; amount: number }[];
@@ -21,7 +22,7 @@ export interface BillingDoc {
   gst?: GstSummary | null;
   amountPaid: number; paidToDate: number; amountDue: number;
   from: { name: string; lines: string[] }; billTo: { name: string; lines: string[] };
-  history: { method: string; at: string; amount: number; receiptNo: string }[];
+  history: { method: string; at: string; amount: number; receiptNo: string; bankTransactionId?: string }[];
   student: string; studentId: string; enrolmentId: string; paymentId: string;
   /** Set when the transaction was cancelled: the documents keep their numbers and are marked Cancelled. */
   cancelled?: { at: string; reason: string } | null;
@@ -104,10 +105,14 @@ export async function loadBillingDoc(repo: Repo, paymentId: string, projection?:
   return {
     invoiceNo: e?.id ? 'INV-' + String(e.id).replace(/^EN-/, '') : 'INV-' + p.id, receiptNo: p.rc || p.id,
     issued: e?.date || p.at, paidAt: p.at, due, cur, lines, subtotal, taxLabel, tax, total, taxes, gst,
+    bankTransactionId: p.gateway?.bankRef,
     amountPaid: r2(+p.amt || 0), paidToDate, amountDue,
     from: { name: 'Lab of Future', lines: [real(b?.name) ? clean(b.name) + ' branch' : '', real(b?.address), cityLine !== real(b?.address) ? cityLine : '', real(b?.phone), real(b?.email), real(b?.gstin) ? 'GSTIN: ' + clean(b.gstin) : '', real(b?.pan) ? 'PAN: ' + clean(b.pan) : ''].filter(Boolean) },
     billTo: { name: real(parent.name) || studentName || 'Parent / guardian', lines: [real(parent.email), real(parent.mobile), studentName ? `Student: ${studentName} (${s.id})` : ''].filter(Boolean) },
-    history: upto.map((x) => ({ method: clean(x.method) + (real(x.ref) && !/^(cash)$/i.test(clean(x.method)) ? ' · ' + clean(x.ref) : ''), at: x.at, amount: r2(+x.amt || 0), receiptNo: x.rc || x.id })),
+    history: upto.map((x) => ({
+      method: clean(x.method) + (real(x.ref) && !/^(cash)$/i.test(clean(x.method)) ? ' · ' + clean(x.ref) : ''),
+      at: x.at, amount: r2(+x.amt || 0), receiptNo: x.rc || x.id, bankTransactionId: x.gateway?.bankRef,
+    })),
     student: studentName, studentId: s?.id || p.stu || '', enrolmentId: e?.id || '', paymentId: p.id,
     sandbox: !!p.test,
     cancelled: p.status === 'Cancelled' ? { at: p.cancel?.at || '', reason: clean(p.cancel?.reason) } : null,
@@ -117,6 +122,16 @@ export async function loadBillingDoc(repo: Repo, paymentId: string, projection?:
 // ------------------------------------------------------------------------------------------------ PDF
 const INK = rgb(0.06, 0.09, 0.16), MUTED = rgb(0.38, 0.42, 0.48), RULE = rgb(0.86, 0.88, 0.91);
 const W = 595.28, H = 841.89, L = 48, R = W - 48;
+const bankTransactionLabel = 'Bank transaction ID';
+const historyColumns = [
+  { title: 'Payment method', percent: 25, right: false },
+  { title: bankTransactionLabel, percent: 19, right: false },
+  { title: 'Date', percent: 19, right: false },
+  { title: 'Amount paid', percent: 15, right: true },
+  { title: 'Receipt number', percent: 22, right: true },
+];
+const historyValues = (h: BillingDoc['history'][number], cur: string) =>
+  [h.method || '—', h.bankTransactionId || '—', day(h.at), docMoney(h.amount, cur), h.receiptNo];
 
 /** Rows of the GST summary: the invoice, and on the receipt the GST included in this payment. */
 const gstRows = (d: BillingDoc, kind: 'invoice' | 'receipt'): [string, number, number, number][] => {
@@ -126,12 +141,12 @@ const gstRows = (d: BillingDoc, kind: 'invoice' | 'receipt'): [string, number, n
   return rows;
 };
 
-/** Draws one invoice or receipt page in the agreed layout. */
+/** Draws an invoice or receipt and continues the payment history when it runs out of room. */
 async function renderPdf(d: BillingDoc, kind: 'invoice' | 'receipt'): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
   pdf.setTitle(`${kind === 'invoice' ? 'Tax Invoice ' + d.invoiceNo : 'Receipt ' + d.receiptNo} – Lab of Future`);
   pdf.setAuthor('Lab of Future'); pdf.setCreator('Lab of Future CRM'); pdf.setProducer('Lab of Future CRM');
-  const page = pdf.addPage([W, H]);
+  let page = pdf.addPage([W, H]);
   const reg = await pdf.embedFont(StandardFonts.Helvetica), bold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const logo = await pdf.embedPng(Uint8Array.from(atob(LOF_LOGO_PNG_B64), (ch) => ch.charCodeAt(0)));
 
@@ -141,13 +156,23 @@ async function renderPdf(d: BillingDoc, kind: 'invoice' | 'receipt'): Promise<Ui
     if (!ok.has(ch)) { try { f.widthOfTextAtSize(ch, 10); f.encodeText(ch); ok.set(ch, true); } catch { ok.set(ch, false); } }
     return ok.get(ch) ? ch : '?';
   }).join('');
+  // drawText uses glyph advances without kerning. Measure the same widths when fitting and aligning text.
+  const widthAt = (f: PDFFont, s: string, size: number) =>
+    [...s].reduce((width, ch) => width + f.widthOfTextAtSize(ch, size), 0);
   const text = (p: PDFPage, s: string, x: number, y: number, o: { f?: PDFFont; size?: number; color?: any; right?: boolean; max?: number } = {}) => {
     const f = o.f || reg, size = o.size || 9.5;
     let t = fit(f, s);
-    if (o.max) while (t.length > 1 && f.widthOfTextAtSize(t, size) > o.max) t = t.slice(0, -2) + '…';
-    p.drawText(t, { x: o.right ? x - f.widthOfTextAtSize(t, size) : x, y, size, font: f, color: o.color || INK });
+    if (o.max) while (t.length > 1 && widthAt(f, t, size) > o.max) t = t.slice(0, -2) + '…';
+    p.drawText(t, { x: o.right ? x - widthAt(f, t, size) : x, y, size, font: f, color: o.color || INK });
   };
   const rule = (y: number, x1 = L, x2 = R, t = 0.6, color = RULE) => page.drawLine({ start: { x: x1, y }, end: { x: x2, y }, thickness: t, color });
+  const drawFooter = () => {
+    const foot = kind === 'invoice'
+      ? `Student ${d.student} (${d.studentId}) · ${d.enrolmentId}. Payments are confirmed with a receipt.`
+      : `This receipt confirms payment received for ${d.student} (${d.studentId}). Payment ID ${d.paymentId}.`;
+    rule(70); text(page, foot, L, 54, { size: 8, color: MUTED, max: R - L });
+    text(page, 'Lab of Future · Be Curious', L, 40, { size: 8, color: MUTED });
+  };
 
   // Logo top right. The invoice is a "Tax Invoice": its title is centred on its own line under the logo, with
   // "CANCELLED" under it when the payment was cancelled. The receipt keeps its title on the left, beside the logo.
@@ -169,10 +194,15 @@ async function renderPdf(d: BillingDoc, kind: 'invoice' | 'receipt'): Promise<Ui
   }
 
   // Number and date block
-  const meta: [string, string][] = kind === 'invoice'
-    ? [['Invoice number', d.invoiceNo], ['Date of issue', day(d.issued)], ['Date due', d.amountDue > 0.005 && d.due ? day(d.due) : 'Paid in full']]
-    : [['Invoice number', d.invoiceNo], ['Receipt number', d.receiptNo], ['Date paid', day(d.paidAt)]];
-  for (const [k, v] of meta) { text(page, k, L, y, { f: bold, size: 9.5 }); text(page, v, L + 92, y, { f: bold, size: 9.5 }); y -= 15; }
+  const meta = documentMeta(d, kind);
+  const metaValueX = L + 98;
+  for (const [k, v] of meta) {
+    text(page, k, L, y, { f: bold, size: 9.5 });
+    const width = widthAt(bold, fit(bold, v), 9.5);
+    const size = width > R - metaValueX ? 9.5 * (R - metaValueX) / width : 9.5;
+    text(page, v, metaValueX, y, { f: bold, size });
+    y -= 15;
+  }
 
   // From / Bill to
   y -= 22;
@@ -237,26 +267,58 @@ async function renderPdf(d: BillingDoc, kind: 'invoice' | 'receipt'): Promise<Ui
 
   // Receipt: payment history
   if (kind === 'receipt' && d.history.length) {
+    const fontSize = 9.5, lineHeight = 13, titleToRow = 53, minY = 90;
+    let left = L;
+    const columns = historyColumns.map((column, i) => {
+      const end = left + (R - L) * column.percent / 100;
+      const paddedLeft = left + (i ? 5 : 0);
+      const paddedRight = end - (i < historyColumns.length - 1 ? 5 : 0);
+      left = end;
+      return { ...column, x: column.right ? paddedRight : paddedLeft, width: paddedRight - paddedLeft };
+    });
+    const wrapCell = (value: string, width: number) => {
+      const lines: string[] = [];
+      let rest = fit(reg, value);
+      while (widthAt(reg, rest, fontSize) > width) {
+        let end = 1;
+        while (end < rest.length && widthAt(reg, rest.slice(0, end + 1), fontSize) <= width) end++;
+        const space = rest.lastIndexOf(' ', end);
+        if (space > 0) end = space;
+        lines.push(rest.slice(0, end));
+        rest = rest.slice(end).trimStart();
+      }
+      return [...lines, rest];
+    };
+    const drawHeading = () => {
+      text(page, 'Payment history', L, y, { f: bold, size: 15 });
+      for (const c of columns) text(page, c.title, c.x, y - 30, { size: 8, color: MUTED, right: c.right });
+      rule(y - 37, L, R, 0.9, INK);
+      y -= titleToRow;
+    };
     y -= 26;
-    text(page, 'Payment history', L, y, { f: bold, size: 15 }); y -= 30;
-    const hDate = 285, hAmt = 455;
-    text(page, 'Payment method', L, y, { size: 8, color: MUTED }); text(page, 'Date', hDate, y, { size: 8, color: MUTED });
-    text(page, 'Amount paid', hAmt, y, { size: 8, color: MUTED, right: true }); text(page, 'Receipt number', R, y, { size: 8, color: MUTED, right: true });
-    y -= 7; rule(y, L, R, 0.9, INK); y -= 16;
+    let needsHeading = true;
     for (const h of d.history) {
-      if (y < 90) break;
-      text(page, h.method || '—', L, y, { max: 270 }); text(page, day(h.at), hDate, y);
-      text(page, docMoney(h.amount, d.cur), hAmt, y, { right: true }); text(page, h.receiptNo, R, y, { right: true });
-      y -= 18;
+      const cells = historyValues(h, d.cur).map((value, i) => wrapCell(value, columns[i].width));
+      const rowHeight = (Math.max(...cells.map((lines) => lines.length)) - 1) * lineHeight;
+      if (y - rowHeight - (needsHeading ? titleToRow : 0) < minY) {
+        drawFooter();
+        page = pdf.addPage([W, H]);
+        y = H - 60;
+        needsHeading = true;
+      }
+      if (needsHeading) {
+        drawHeading();
+        needsHeading = false;
+      }
+      cells.forEach((lines, i) => lines.forEach((line, j) => {
+        const { x, right } = columns[i];
+        text(page, line, x, y - j * lineHeight, { size: fontSize, right });
+      }));
+      y -= rowHeight + 18;
     }
   }
 
-  // Footer
-  const foot = kind === 'invoice'
-    ? `Student ${d.student} (${d.studentId}) · ${d.enrolmentId}. Payments are confirmed with a receipt.`
-    : `This receipt confirms payment received for ${d.student} (${d.studentId}). Payment ID ${d.paymentId}.`;
-  rule(70); text(page, foot, L, 54, { size: 8, color: MUTED, max: R - L });
-  text(page, 'Lab of Future · Be Curious', L, 40, { size: 8, color: MUTED });
+  drawFooter();
   return pdf.save();
 }
 
@@ -273,13 +335,22 @@ export const docFileNames = (d: BillingDoc) => ({
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 export const logoDataUri = () => 'data:image/png;base64,' + LOF_LOGO_PNG_B64;
 
+function documentMeta(d: BillingDoc, kind: 'invoice' | 'receipt'): [string, string][] {
+  const rows: [string, string][] = [['Invoice number', d.invoiceNo]];
+  if (kind === 'invoice') {
+    rows.push(['Date of issue', day(d.issued)], ['Date due', d.amountDue > 0.005 && d.due ? day(d.due) : 'Paid in full']);
+  } else {
+    rows.push(['Receipt number', d.receiptNo], ['Date paid', day(d.paidAt)]);
+  }
+  if (d.bankTransactionId) rows.push([bankTransactionLabel, d.bankTransactionId]);
+  return rows;
+}
+
 /** The invoice or receipt as HTML (e-mail-safe: tables and inline styles only). `logo` is a URL or data URI. */
 export function docHtml(d: BillingDoc, kind: 'invoice' | 'receipt', logo: string) {
   const td = 'padding:8px 0;font-size:14px;color:#0f1729;vertical-align:top';
   const th = 'padding:0 0 6px;font-size:12px;color:#5f6b7a;font-weight:400;border-bottom:1px solid #0f1729';
-  const meta = (kind === 'invoice'
-    ? [['Invoice number', d.invoiceNo], ['Date of issue', day(d.issued)], ['Date due', d.amountDue > 0.005 && d.due ? day(d.due) : 'Paid in full']]
-    : [['Invoice number', d.invoiceNo], ['Receipt number', d.receiptNo], ['Date paid', day(d.paidAt)]])
+  const meta = documentMeta(d, kind)
     .map(([k, v]) => `<tr><td style="padding:1px 18px 1px 0;font-size:13px;font-weight:700">${esc(k)}</td><td style="padding:1px 0;font-size:13px;font-weight:700">${esc(v)}</td></tr>`).join('');
   const block = (head: string, name: string, lines: string[]) =>
     `<div style="font-size:13px;font-weight:700;margin-bottom:6px">${esc(head)}</div>${name ? `<div style="font-size:13px;line-height:1.6">${esc(name)}</div>` : ''}${lines.map((l) => `<div style="font-size:13px;line-height:1.6">${esc(l)}</div>`).join('')}`;
@@ -297,8 +368,14 @@ export function docHtml(d: BillingDoc, kind: 'invoice' | 'receipt', logo: string
   const gstTable = d.gst
     ? `<div style="font-size:16px;font-weight:700;margin:28px 0 12px">GST summary</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr><th align="left" style="${th}"></th><th align="right" style="${th}">Taxable value</th><th align="right" style="${th}">CGST @ ${d.gst.cgstPct}%</th><th align="right" style="${th}">SGST @ ${d.gst.sgstPct}%</th><th align="right" style="${th}">Total GST</th></tr>${gstRows(d, kind).map(([k, tv, cg, sg]) => `<tr><td style="${td}">${esc(k)}</td><td style="${r}">${esc(docMoney(tv, d.cur))}</td><td style="${r}">${esc(docMoney(cg, d.cur))}</td><td style="${r}">${esc(docMoney(sg, d.cur))}</td><td style="${r};font-weight:700">${esc(docMoney(r2(cg + sg), d.cur))}</td></tr>`).join('')}</table>`
     : '';
+  const historyHead = historyColumns.map(({ title, percent, right }) =>
+    `<th width="${percent}%" align="${right ? 'right' : 'left'}" style="${th};padding-left:5px;padding-right:5px">${title}</th>`).join('');
   const history = kind === 'receipt' && d.history.length
-    ? `<div style="font-size:20px;font-weight:700;margin:32px 0 14px">Payment history</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr><th align="left" style="${th}">Payment method</th><th align="left" style="${th}">Date</th><th align="right" style="${th}">Amount paid</th><th align="right" style="${th}">Receipt number</th></tr>${d.history.map((h) => `<tr><td style="${td}">${esc(h.method || '—')}</td><td style="${td};white-space:nowrap;padding-left:8px">${esc(day(h.at))}</td><td style="${td};text-align:right;white-space:nowrap;padding-left:10px">${esc(docMoney(h.amount, d.cur))}</td><td style="${td};text-align:right;white-space:nowrap;padding-left:10px">${esc(h.receiptNo)}</td></tr>`).join('')}</table>`
+    ? `<div style="font-size:20px;font-weight:700;margin:32px 0 14px">Payment history</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;table-layout:fixed">
+<thead><tr>${historyHead}</tr></thead><tbody>${d.history.map((h) =>
+  `<tr style="page-break-inside:avoid">${historyValues(h, d.cur).map((value, i) =>
+    `<td align="${historyColumns[i].right ? 'right' : 'left'}" style="${td};padding-left:5px;padding-right:5px;overflow-wrap:anywhere;word-break:break-word">${esc(value)}</td>`).join('')}</tr>`).join('')}</tbody></table>`
     : '';
   return `<div style="max-width:720px;margin:0 auto;background:#fff;padding:32px;font-family:Inter,Arial,Helvetica,sans-serif;color:#0f1729">
 ${kind === 'invoice'
