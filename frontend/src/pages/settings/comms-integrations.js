@@ -1,5 +1,15 @@
 /* Message templates, consent and integration settings. */
 /* comms */
+// Lead sources a template can be switched on or off for; E-mail is the source of leads made from incoming e-mail
+const tplSources = () => {
+  const names = S.cfg.sources.map((s) => s.n);
+  return names.includes('E-mail') ? names : names.concat('E-mail');
+};
+const tplOff = (t) => (SRC_EVENTS.includes(t.ev) ? tplSources().filter((n) => (t.skipSrc || []).includes(n)) : []);
+const tplOffNote = (t) => {
+  const off = t.auto ? tplOff(t) : [];
+  return off.length ? `<div class="muted xs" style="margin-top:4px">Off for ${esc(off.join(', '))}</div>` : '';
+};
 CFG.comms = () => {
   const cr = S.cfg.consentReq;
   return (
@@ -12,7 +22,7 @@ CFG.comms = () => {
           { h: 'Channel', f: (t) => esc(t.ch) },
           { h: 'Branch', f: (t) => esc(t.branch) },
           { h: 'Message', f: (t) => `<span class="sm">${esc(t.body)}</span>` },
-          { h: 'Automated', f: (t) => bdg(t.auto ? 'On' : 'Off', t.auto ? 'ok' : '') },
+          { h: 'Automated', f: (t) => bdg(t.auto ? 'On' : 'Off', t.auto ? 'ok' : '') + tplOffNote(t) },
           { h: '', f: (t) => `<button class="btn sm" data-act="mTpl" data-id="${t.id}">Edit</button>` },
         ],
         S.cfg.comms,
@@ -44,8 +54,18 @@ MODALS.tpl = (m) => {
     title: m.id ? 'Edit template' : 'Add template',
     size: 'lg',
     form: 'tpl',
-    body: `<input type="hidden" name="oid" value="${m.id || ''}"><div class="fgrid">${F('Template name', 'n', { v: t.n, req: 1 })}${F('Channel', 'ch', { v: t.ch, opts: ['WhatsApp', 'Email'] })}${F('Event', 'ev', { v: t.ev, opts: ['New lead', 'Enrolment completed', 'Payment received', 'Manual'] })}${F('Branch', 'branch', { v: t.branch, opts: ['All'].concat(S.branches.map((b) => b.name)) })}${F(gupshup ? 'Approved message preview' : 'Message', 'body', { t: 'textarea', rows: 5, v: gupshup ? gupshupTemplatePreview(t) : t.body, req: !gupshup, full: 1, help: gupshup ? 'Paste the approved Gupshup body verbatim. The CRM sends it with the template ID.' : 'Use {parent_name}, {student_name}, {programme}, {branch}, {counsellor}, {student_id}' })}${CK('Send automatically for this event', 'auto', t.auto, { full: 1 })}</div>`,
+    body: `<input type="hidden" name="oid" value="${m.id || ''}"><div class="fgrid">${F('Template name', 'n', { v: t.n, req: 1 })}${F('Channel', 'ch', { v: t.ch, opts: ['WhatsApp', 'Email'] })}${F('Event', 'ev', { v: t.ev, chg: 'tplEv', opts: ['New lead', 'Enrolment completed', 'Payment received', 'Manual'] })}${F('Branch', 'branch', { v: t.branch, opts: ['All'].concat(S.branches.map((b) => b.name)) })}${F(gupshup ? 'Approved message preview' : 'Message', 'body', { t: 'textarea', rows: 5, v: gupshup ? gupshupTemplatePreview(t) : t.body, req: !gupshup, full: 1, help: gupshup ? 'Paste the approved Gupshup body verbatim. The CRM sends it with the template ID.' : 'Use {parent_name}, {student_name}, {programme}, {branch}, {counsellor}, {student_id}' })}${CK('Send automatically for this event', 'auto', t.auto, { full: 1, chg: 'tplEv' })}${tplSourceBox(t)}</div>`,
   };
+};
+const tplSourceBox = (t) =>
+  `<div class="f full" id="tplSrc"${t.auto && SRC_EVENTS.includes(t.ev) ? '' : ' hidden'}><div class="sec" style="margin-top:4px">Send for these lead sources</div><div class="tpl-src">${tplSources()
+    .map((n, i) => `<label class="row"><span>${esc(n)}</span>${SW('ls' + i, !(t.skipSrc || []).includes(n))}</label>`)
+    .join(
+      '',
+    )}</div><div class="help">Switch a source off to stop this message for its leads. An enrolment made without a lead counts as Walk-in. Leads sent in by the website form, the LMS or a WhatsApp form get no automatic new-lead messages.</div></div>`;
+CHG.tplEv = (el) => {
+  const f = el.form;
+  f.querySelector('#tplSrc').hidden = !(f.elements.auto.checked && SRC_EVENTS.includes(f.elements.ev.value));
 };
 SUB.tpl = (d, f) => {
   const existing = S.cfg.comms.find((t) => t.id === d.oid);
@@ -58,7 +78,8 @@ SUB.tpl = (d, f) => {
     setErr(f, 'body', 'Unknown placeholder: ' + bad[0]);
     return;
   }
-  const o = { n: d.n, ch: d.ch, ev: d.ev, branch: d.branch, body: d.body, auto: !!d.auto };
+  const skipSrc = tplSources().filter((n, i) => !d['ls' + i]);
+  const o = { n: d.n, ch: d.ch, ev: d.ev, branch: d.branch, body: d.body, auto: !!d.auto, skipSrc };
   if (d.oid)
     Object.assign(
       S.cfg.comms.find((t) => t.id === d.oid),
@@ -66,7 +87,16 @@ SUB.tpl = (d, f) => {
     );
   else S.cfg.comms.push(Object.assign({ id: 'T' + (S.cfg.comms.length + 1) }, o));
   closeModal();
-  cfgSave('Template ' + d.n, d.ch + ' · ' + d.ev);
+  const off = tplOff(o);
+  cfgSave(
+    'Template ' + d.n,
+    d.ch +
+      ' · ' +
+      d.ev +
+      ' · automatic ' +
+      (o.auto ? 'on' : 'off') +
+      (o.auto && off.length ? ', off for ' + off.join(', ') : ''),
+  );
 };
 /* integrations */
 const INTEG = [

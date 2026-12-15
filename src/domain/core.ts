@@ -68,6 +68,13 @@ export async function notify(repo: Repo, n: Parameters<typeof newNotification>[1
 /** Lead sources with no first-call SLA: a Manual lead is created by staff while the family is at the lab. Other follow-ups are unchanged. */
 export const SLA_EXEMPT_SOURCES = ['Walk-in', 'Manual']; // 'Manual' is the old name of 'Walk-in'
 export const needsFirstCall = (l: any) => !SLA_EXEMPT_SOURCES.includes(l?.src);
+/** Settings → Communication: may this template go out automatically for a lead from this source?
+ * `skipSrc` lists the sources switched off; nothing listed = every source, so a source added later is on.
+ * An enrolment made without a lead (no source) counts as Walk-in. */
+export const autoForSource = (t: any, src?: string) => {
+  const name = !src || src === 'Manual' ? 'Walk-in' : src;
+  return !!t?.auto && !(Array.isArray(t.skipSrc) && t.skipSrc.includes(name));
+};
 /** Calls are blocked when the parent's phone-call consent is withdrawn and the rule is on (on unless switched off).
  * Leads from before phone-call consent existed have none recorded and stay callable. */
 export const callBlocked = (cfg: any, l: any) => cfg?.consentReq?.ph !== false && l?.ph === false;
@@ -244,7 +251,7 @@ export async function createLead(repo: Repo, input: NewLeadInput, by = 'System',
   const queuedComms: string[] = [];
   for (const [tid, key] of [['T1', 'wa'], ['T2', 'wa'], ['T3', 'em']] as const) {
     const t = (cfg.comms || []).find((x: any) => x.id === tid);
-    if (!t || !t.auto || opts.noAutoMessages || pendingRouting) continue;
+    if (!autoForSource(t, l.src) || opts.noAutoMessages || pendingRouting) continue;
     const blocked = cfg.consentReq?.[key] && !l[key];
     const cid = await repo.newId('cm');
     statements.push(await repo.createStmt('comm', {

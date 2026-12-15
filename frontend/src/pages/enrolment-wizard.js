@@ -581,7 +581,9 @@ SUB.wizFinish = (d, f, { draft = false } = {}) => {
     addEv(leadById(o.lead), 'sys', 'Enrolled as ' + s.id + ' (' + e.id + ')');
   }
   const t4 = S.cfg.comms.find((t) => t.id === 'T4');
-  if (!sandboxCheckout && t4 && t4.auto)
+  const fromLead = w.opp ? leadById(oppById(w.opp).lead) : null;
+  const welcome = !sandboxCheckout && autoForSource(t4, fromLead && fromLead.src);
+  if (welcome)
     s.comm.push({
       at: nowIso(),
       ch: 'Email',
@@ -610,7 +612,7 @@ SUB.wizFinish = (d, f, { draft = false } = {}) => {
       ['Reception', 'Centre Administrator', 'Management'],
       e.branch,
     );
-  if (!sandboxCheckout && t4 && t4.auto)
+  if (welcome)
     notify(
       'mail',
       'ok',

@@ -20,7 +20,7 @@ import { COLLECTIONS, SETTINGS_KEYS } from '../lib/indexing';
 import { can, ALL_ROLES, canReviewUnroutedWebsiteLead, staffBranches } from '../lib/auth';
 import type { Env, Job, User } from '../types';
 import { HttpError } from '../types';
-import { calcFee, feeFor, r2, recalcEnrollment, money, dayKey, msgFrom, addEv, notify, gstProblem } from '../domain/core';
+import { calcFee, feeFor, r2, recalcEnrollment, money, dayKey, msgFrom, autoForSource, addEv, notify, gstProblem } from '../domain/core';
 import { hashPassword } from '../lib/crypto';
 import { buildSched, daysBetween, refundCalc, termProblem, refundProblem, targetsProblem, recTargetsProblem, lmsProblem } from '../domain/terms';
 import { checkEmailTemplates } from '../domain/email-templates';
@@ -523,10 +523,12 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
           const key = d.ch === 'WhatsApp' ? 'wa' : 'em';
           const tpl = (cfg.comms || []).find((t: any) => t.n === d.tpl && t.ch === d.ch);
           if (tpl) d.tplId = tpl.id;
-          if (/^Blocked/.test(d.status)) d.status = 'Blocked – no consent';
+          const automatic = d.by === 'System' && isNew('leads', d.lead);
+          if (automatic && tpl && !autoForSource(tpl, lead.src)) d.status = `Not sent – switched off for ${lead.src} leads`; // the browser had older settings
+          else if (/^Blocked/.test(d.status)) d.status = 'Blocked – no consent';
           else if (cfg.consentReq?.[key] && !lead[key]) d.status = 'Blocked – no consent';
           else { d.status = 'Queued'; jobs.push({ kind: 'send_comm', id: d.id }); }
-          d.by = d.by === 'System' && isNew('leads', d.lead) ? 'System' : user.name;
+          d.by = automatic ? 'System' : user.name;
           delete d.waMsgId; delete d.waProvider; delete d.mailId;
         } else {
           if (!(P('leads', 'E') || P('leads', 'C') || P('reassignment', 'E'))) {
@@ -595,9 +597,12 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
         const prevLen = o?.comm?.length || 0;
         const t4 = (cfg.comms || []).find((t: any) => t.id === 'T4');
         const toAddr = String((o || d).parents?.[0]?.email || '');
+        const fromOpp = enrolNow?.d.opp ? await getDoc('opps', 'opp', enrolNow.d.opp) : null;
+        const fromLead = fromOpp?.lead ? await getDoc('leads', 'lead', fromOpp.lead) : null;
+        const welcomeOn = autoForSource(t4, fromLead?.src);
         (d.comm || []).forEach((m: any, i: number) => {
           if (i < prevLen) { d.comm[i] = o.comm[i]; return; }
-          const welcome = !uatRegistration && enrolNow && m.tpl === 'Enrolment welcome' && t4?.auto;
+          const welcome = !uatRegistration && enrolNow && m.tpl === 'Enrolment welcome' && welcomeOn;
           if (welcome) {
             const prog = programs.find((p) => p.id === enrolNow.d.prog);
             const branch = branches.find((b) => b.id === enrolNow.d.branch);

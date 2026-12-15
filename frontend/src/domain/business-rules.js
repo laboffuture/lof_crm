@@ -149,7 +149,7 @@ function createLead(d, by) {
     ['T3', 'em'],
   ].forEach((a) => {
     const t = tpl(a[0]);
-    if (!t || !t.auto) return;
+    if (!autoForSource(t, l.src)) return;
     const consent = l[a[1]];
     const blocked = R.consentReq[a[1]] && !consent;
     S.comms.push({

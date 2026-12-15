@@ -1245,3 +1245,17 @@ html[data-theme='dark'] .step div.on {
 .hide {
   display: none !important;
 }
+/* Communication template: one on/off switch per lead source */
+.tpl-src {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 8px;
+}
+.tpl-src label {
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+}
