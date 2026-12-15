@@ -982,7 +982,7 @@ function branchUse(id) {
     [n(S.students), 'students'],
     [n(S.enr), 'enrolments'],
     [n(S.pay), 'payments'],
-    [n(S.staff), 'staff'],
+    [S.staff.filter((s) => staffBranches(s).includes(id)).length, 'staff'],
     [n(S.fees), 'fee entries'],
   ]
     .filter(function (x) {
@@ -1128,7 +1128,7 @@ CFG.staff = function () {
             {
               h: 'Branch',
               f: function (s) {
-                return esc(branchName(s.branch));
+                return esc(staffBranchNames(s));
               },
             },
             {

@@ -509,7 +509,7 @@ function decide(a, ok, remarks) {
 /** Reassign without a request: roles with direct rights, or a counsellor moving their own lead while
  *  "Counsellor reassignment (Counsellor-initiated)" is switched off in Approval Workflows. */
 /** Move a lead to another branch and choose its counsellor there:
- *  1. the current counsellor keeps it when they also cover the new branch (Additional branches);
+ *  1. the current counsellor keeps it when they also cover the new branch;
  *  2. otherwise the counsellor who asked for the transfer takes it when the new branch is one of theirs;
  *  3. otherwise it is re-routed to a counsellor of the new branch (normal routing).
  *  Used by approved requests (requester = who asked) and by direct transfers (requester = current user). */

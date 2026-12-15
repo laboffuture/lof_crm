@@ -8,6 +8,7 @@ import type { Repo } from '../lib/db';
 import type { User } from '../types';
 import { sha256Hex } from '../lib/crypto';
 import { nowIso } from '../lib/db';
+import { staffBranches } from '../lib/auth';
 import { auditStmt } from './core';
 import { IMPORT_CATS, importPhone, parseDay, parseReceived, txt, yesNo } from './lead-import';
 
@@ -348,7 +349,7 @@ export async function bulkUpdateLeads(repo: Repo, user: User, rows: any[], o: { 
           (next.branch !== cur.branch ? ' – change the Programme too, or write - to clear it' : ''),
       );
     const cs = staff.find((s) => s.id === next.cslr);
-    if (br && cs && (next.cslr !== cur.cslr || next.branch !== cur.branch) && cs.branch !== next.branch)
+    if (br && cs && (next.cslr !== cur.cslr || next.branch !== cur.branch) && !staffBranches(cs).includes(next.branch))
       errs.push(
         `${cs.name} does not work at ${br.name}` +
           (next.branch !== cur.branch

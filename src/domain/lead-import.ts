@@ -3,6 +3,7 @@
 import type { Repo } from '../lib/db';
 import type { User } from '../types';
 import { normPhone } from '../lib/indexing';
+import { staffBranches } from '../lib/auth';
 import { addAudit, createLead, findDup, notify } from './core';
 
 export const IMPORT_MAX = 2000;
@@ -156,7 +157,7 @@ export async function importLeads(repo: Repo, user: User, rows: any[], o: Import
     if (txt(r.cslr)) {
       const st = pick(staff, r.cslr, ['id', 'name', 'email']);
       if (!st || st.role !== 'Counsellor' || st.status === 'Inactive' || st.access === 'Disabled') errs.push(`Counsellor "${txt(r.cslr)}" not found`);
-      else if (br && st.branch !== br.id) errs.push(`${st.name} does not work at ${br.name}`);
+      else if (br && !staffBranches(st).includes(br.id)) errs.push(`${st.name} does not work at ${br.name}`);
       else cslr = st.id;
     }
     const wa = yesNo(r.wa, true), em = yesNo(r.em, true), ph = yesNo(r.ph, true);

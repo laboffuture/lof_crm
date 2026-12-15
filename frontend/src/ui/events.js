@@ -2,6 +2,9 @@
 /* ====== events ====== */
 document.addEventListener('click', (e) => {
   if (!S) return;
+  $$('details.msel[open]').forEach((x) => {
+    if (!x.contains(e.target)) x.open = false;
+  });
   if (S.menu && !e.target.closest('.pm')) {
     S.menu = null;
     render();

@@ -431,7 +431,7 @@ PAGES.reassign = () => {
         'wl',
         [
           { h: 'Counsellor', f: (s) => `<b>${esc(s.name)}</b>` },
-          { h: 'Branch', f: (s) => esc(branchName(s.branch)) },
+          { h: 'Branch', f: (s) => esc(staffBranchNames(s)) },
           { h: 'Programmes', f: (s) => esc(s.programs.map(PNAME).join(', ')) },
           { h: 'Availability', f: (s) => bdg(s.avail, s.avail === 'Available' ? 'ok' : 'warn') },
           { h: 'Open', f: (s) => load(s.id).open, r: 1 },
@@ -476,7 +476,7 @@ PAGES.reassign = () => {
       'Leave & temporary reassignment',
       `<div class="list" style="margin:-14px">${
         S.staff
-          .filter((s) => s.role === 'Counsellor' && inScope(s.branch) && s.leave)
+          .filter((s) => s.role === 'Counsellor' && staffBranches(s).some(inScope) && s.leave)
           .map(
             (s) =>
               `<div><span><b>${esc(s.name)}</b> – ${esc(s.leave.reason)}<br><span class="muted xs">${fD(s.leave.from)} to ${fD(s.leave.to)} · cover: ${esc(staffName(s.backup))} · ${load(s.id).open} open lead(s)</span></span>${direct && load(s.id).open ? `<button class="btn sm" data-act="tempReassign" data-id="${s.id}">Move leads to cover</button>` : ''}</div>`,

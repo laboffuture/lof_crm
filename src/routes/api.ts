@@ -7,6 +7,7 @@ import {
   can,
   canReviewUnroutedWebsiteLead,
   leadScopeSql,
+  staffBranches,
   type AppEnv,
 } from '../lib/auth';
 import { allow } from '../lib/ratelimit';
@@ -25,7 +26,9 @@ import {
   dayKey,
   feeFor,
   notify,
-  recalcEnrollment, callBlocked } from '../domain/core';
+  recalcEnrollment,
+  callBlocked,
+} from '../domain/core';
 import { instStatus, refundCalc, daysBetween, lmsEnrolPayload, lmsMissing, lmsParentDetails } from '../domain/terms';
 import {
   createPaymentLink,
@@ -258,16 +261,25 @@ api.post('/leads/import', async (c) => {
 // Export and bulk update of existing leads – System Administrator only (the export holds parents' personal data and
 // the upload changes leads in every branch). The Lead ID in each row is the lead's database key.
 const onlySysAdmin = (c: any) => {
-  if (c.get('user').role !== 'System Administrator') throw new HttpError(403, 'Only a System Administrator can export or bulk-update leads');
+  if (c.get('user').role !== 'System Administrator')
+    throw new HttpError(403, 'Only a System Administrator can export or bulk-update leads');
 };
 api.post('/leads/export', async (c) => {
   onlySysAdmin(c);
   const body = await c.req.json<{ ids?: unknown }>().catch(() => ({}) as any);
-  const ids = Array.isArray(body.ids) ? [...new Set(body.ids.map((x: unknown) => String(x)).filter(Boolean))] as string[] : [];
+  const ids = Array.isArray(body.ids)
+    ? ([...new Set(body.ids.map((x: unknown) => String(x)).filter(Boolean))] as string[])
+    : [];
   if (!ids.length) throw new HttpError(400, 'No leads to export');
   if (ids.length > EXPORT_MAX) throw new HttpError(413, `At most ${EXPORT_MAX} leads per export – narrow the filters`);
   const rows = await exportLeads(c.get('repo'), ids);
-  await addAudit(c.get('repo'), 'Leads exported', 'Export', `${rows.length} leads exported to Excel`, c.get('user').name);
+  await addAudit(
+    c.get('repo'),
+    'Leads exported',
+    'Export',
+    `${rows.length} leads exported to Excel`,
+    c.get('user').name,
+  );
   return c.json({ rows });
 });
 api.post('/leads/bulk-update', async (c) => {
@@ -307,7 +319,7 @@ api.post('/leads', async (c) => {
       st.role !== 'Counsellor' ||
       st.status !== 'Active' ||
       st.access === 'Disabled' ||
-      st.branch !== body.branch
+      !staffBranches(st).includes(String(body.branch))
     )
       throw new HttpError(422, 'Selected counsellor cannot take leads for this branch');
     cslr = st.id;
@@ -379,7 +391,8 @@ api.post('/leads/:id/click-to-call', async (c) => {
   const me = await repo.get<any>('staff', c.get('user').id);
   if (!me?.mobile) throw new HttpError(400, 'Add your mobile number to your staff profile first');
   const cfg = await repo.setting<any>('cfg');
-  if (callBlocked(cfg, l)) throw new HttpError(409, 'No phone-call consent recorded for this parent – calling is blocked.');
+  if (callBlocked(cfg, l))
+    throw new HttpError(409, 'No phone-call consent recorded for this parent – calling is blocked.');
   const mode = modeFor(c.env, cfg, 'exotel');
   const cb = `${c.env.APP_BASE_URL.replace(/\/+$/, '')}/webhooks/exotel/status?token=${encodeURIComponent(c.env.EXOTEL_WEBHOOK_TOKEN || '')}&lead=${l.id}&staff=${me.id}`;
   try {
@@ -661,7 +674,8 @@ async function checkLiveCheckoutOrigin(c: Context<AppEnv>) {
     (refererOrigin === checkoutOrigin ||
       (refererOrigin === proxyOrigin && c.req.header('X-Forwarded-Proto') === 'https')) &&
     requestOrigins.every((value) => value === checkoutOrigin || value === proxyOrigin)
-  ) return;
+  )
+    return;
   if (!requestOrigins.every((value) => value === checkoutOrigin)) {
     const received = requestOrigins.map((value) =>
       /^(?:https?:\/\/[\w.:[\]-]+\/?|null)$/i.test(value) ? value : '[invalid origin]',
@@ -670,11 +684,20 @@ async function checkLiveCheckoutOrigin(c: Context<AppEnv>) {
     const error = 'Live checkout origin mismatch';
     console.warn(error, diagnostic);
     await writeLog(c.env, {
-      integration: 'checkout', direction: 'in', operation: 'checkout.origin-mismatch',
-      mode: 'live', method: c.req.method, status: 409, ok: false, error,
+      integration: 'checkout',
+      direction: 'in',
+      operation: 'checkout.origin-mismatch',
+      mode: 'live',
+      method: c.req.method,
+      status: 409,
+      ok: false,
+      error,
       request: JSON.stringify(diagnostic),
     });
-    throw new HttpError(409, `Live checkout is configured for ${checkoutOrigin}. Open the CRM at its configured address, or use Easebuzz sandbox for local testing.`);
+    throw new HttpError(
+      409,
+      `Live checkout is configured for ${checkoutOrigin}. Open the CRM at its configured address, or use Easebuzz sandbox for local testing.`,
+    );
   }
 }
 
@@ -710,9 +733,13 @@ api.post('/payments/walk-in-link', async (c) => {
     throw new HttpError(400, 'Invalid JSON body');
   }
   const { changes, amount } = body || {};
-  if (amount != null && (typeof amount !== 'number' || !Number.isFinite(amount))) throw new HttpError(400, 'Invalid payment amount');
+  if (amount != null && (typeof amount !== 'number' || !Number.isFinite(amount)))
+    throw new HttpError(400, 'Invalid payment amount');
   try {
-    return c.json(await createWalkInPaymentLink(c.env, c.get('repo'), c.get('user'), c.get('perms'), changes, amount), 201);
+    return c.json(
+      await createWalkInPaymentLink(c.env, c.get('repo'), c.get('user'), c.get('perms'), changes, amount),
+      201,
+    );
   } catch (err: any) {
     if (err instanceof HttpError) throw err;
     throw new HttpError(422, err.message);
@@ -792,7 +819,8 @@ api.get('/payments/links/:id/status', async (c) => {
     .bind(c.req.param('id'))
     .first<{
       status: string;
-      expires_at: string | null; payment_id: string | null;
+      expires_at: string | null;
+      payment_id: string | null;
       is_test: number;
       branch: string;
       source_branch: string | null;
@@ -817,7 +845,12 @@ api.on(['GET', 'POST'], '/payments/links/:id/whatsapp', async (c) => {
   if (!link) throw new HttpError(404, 'Link not found');
   const enrollment = await repo.get<any>('enrollment', link.enrollment_id);
   const sandbox = !!link.is_test || link.provider === 'easebuzz-test';
-  if (sandbox && (!sandboxPaymentViewEnabled(env) || !enrollment?.test || (!enrollment.sandboxSource && user.role !== 'System Administrator'))) {
+  if (
+    sandbox &&
+    (!sandboxPaymentViewEnabled(env) ||
+      !enrollment?.test ||
+      (!enrollment.sandboxSource && user.role !== 'System Administrator'))
+  ) {
     throw new HttpError(404, 'Link not found');
   }
   const order = enrollment?.sandboxSource ? await repo.get<any>('enrollment', enrollment.sandboxSource) : enrollment;
@@ -842,8 +875,10 @@ api.on(['GET', 'POST'], '/payments/links/:id/whatsapp', async (c) => {
 
   const lead = opp?.lead ? await repo.get<any>('lead', opp.lead) : null;
   const draft = !enrollment && link.draft ? JSON.parse(link.draft) : [];
-  const studentId = order?.stu || draft.find((change: any) => change.coll === 'enr' && change.id === link.enrollment_id)?.doc.stu;
-  const student = draft.find((change: any) => change.coll === 'students' && change.id === studentId)?.doc ||
+  const studentId =
+    order?.stu || draft.find((change: any) => change.coll === 'enr' && change.id === link.enrollment_id)?.doc.stu;
+  const student =
+    draft.find((change: any) => change.coll === 'students' && change.id === studentId)?.doc ||
     (studentId ? await repo.get<any>('student', studentId) : null);
   const parent = student?.parents?.[0];
   const destination = waNumber(parent?.mobile || lead?.phone || '');
@@ -851,14 +886,17 @@ api.on(['GET', 'POST'], '/payments/links/:id/whatsapp', async (c) => {
     throw new HttpError(422, 'Save a parent mobile number with its country code before sending.');
   }
   const config = await repo.setting<any>('cfg');
-  if (lead && config.consentReq?.wa && !lead.wa) throw new HttpError(409, 'Record WhatsApp consent for the parent before sending.');
+  if (lead && config.consentReq?.wa && !lead.wa)
+    throw new HttpError(409, 'Record WhatsApp consent for the parent before sending.');
   const templates = gupshupPaymentTemplates(env, sandbox);
   if (c.req.method === 'GET') return c.json({ mobile: '+' + destination, templates });
 
   const { mobile, templateId } = await c.req.json<{ mobile?: string; templateId?: string }>();
-  if (mobile !== '+' + destination) throw new HttpError(409, 'The saved parent mobile changed. Reopen the link to review the new number.');
+  if (mobile !== '+' + destination)
+    throw new HttpError(409, 'The saved parent mobile changed. Reopen the link to review the new number.');
   if (!templates.length) throw new HttpError(503, 'Configure an approved Gupshup payment template before sending.');
-  const selected = templateId === undefined && templates.length === 1 ? templates[0] : templates.find(({ id }) => id === templateId);
+  const selected =
+    templateId === undefined && templates.length === 1 ? templates[0] : templates.find(({ id }) => id === templateId);
   if (!selected) {
     throw new HttpError(400, 'Select a configured Gupshup payment template.');
   }
@@ -872,19 +910,25 @@ api.on(['GET', 'POST'], '/payments/links/:id/whatsapp', async (c) => {
     }
     try {
       const ref = link.id + '-' + crypto.randomUUID().slice(0, 8);
-      const result = await sendGupshupTemplate({ env, mode: 'live', isTest: true }, destination, selected.id, ref, { interactive: false });
+      const result = await sendGupshupTemplate({ env, mode: 'live', isTest: true }, destination, selected.id, ref, {
+        interactive: false,
+      });
       messageId = result.id;
     } catch (error) {
       throw new HttpError(502, error instanceof Error ? error.message : 'Gupshup did not confirm the test message.');
     }
   } else {
     const url = sandbox ? link.url : payLinkUrl(env, link.id);
-    if (!url?.startsWith('https://')) throw new HttpError(409, 'The payment link needs a public HTTPS URL before it can be sent.');
+    if (!url?.startsWith('https://'))
+      throw new HttpError(409, 'The payment link needs a public HTTPS URL before it can be sent.');
     messageId = await sendGupshupPaymentLink(env, destination, url, selected.id, link.id, sandbox);
   }
   try {
     await markLinkSent(env, link.id, {
-      by: user.name, byId: user.id, via: 'WhatsApp', to: '+' + destination,
+      by: user.name,
+      byId: user.id,
+      via: 'WhatsApp',
+      to: '+' + destination,
       recipient: parent?.name || lead?.parent,
       status: selected.testOnly ? 'Test message accepted by Gupshup' : 'Accepted by Gupshup',
     });
@@ -950,8 +994,13 @@ api.post('/payments/links/:id/send', async (c) => {
       by: c.get('user').name,
     });
     await markLinkSent(c.env, link.id, {
-      by: c.get('user').name, byId: c.get('user').id, via: channel,
-      to: channel === 'WhatsApp' ? lead.phone : lead.email, recipient: lead.parent, commId: id, status: 'Queued',
+      by: c.get('user').name,
+      byId: c.get('user').id,
+      via: channel,
+      to: channel === 'WhatsApp' ? lead.phone : lead.email,
+      recipient: lead.parent,
+      commId: id,
+      status: 'Queued',
     });
     await dispatch(c.env, wait(c), [{ kind: 'send_comm', id }]);
     await markLinkSent(c.env, link.id, {
@@ -967,7 +1016,7 @@ api.post('/payments/links/:id/send', async (c) => {
   const order = e || walkIn?.enrollment;
   if (!order) throw new HttpError(404, 'Enrollment not found');
   needScope(c, order.branch);
-  const s = walkIn?.student || await repo.get<any>('student', order.stu);
+  const s = walkIn?.student || (await repo.get<any>('student', order.stu));
   if (!s) throw new HttpError(404, 'Student not found');
   const opp = order.opp ? await repo.get<any>('opp', order.opp) : null;
   const lead = opp ? await repo.get<any>('lead', opp.lead) : null;
@@ -986,8 +1035,13 @@ api.post('/payments/links/:id/send', async (c) => {
       by: c.get('user').name,
     });
     await markLinkSent(c.env, link.id, {
-      by: c.get('user').name, byId: c.get('user').id, via: channel,
-      to: channel === 'WhatsApp' ? lead.phone : lead.email, recipient: lead.parent, commId: id, status: 'Queued',
+      by: c.get('user').name,
+      byId: c.get('user').id,
+      via: channel,
+      to: channel === 'WhatsApp' ? lead.phone : lead.email,
+      recipient: lead.parent,
+      commId: id,
+      status: 'Queued',
     });
     await dispatch(c.env, wait(c), [{ kind: 'send_comm', id }]);
     await markLinkSent(c.env, link.id, {
@@ -1002,14 +1056,14 @@ api.post('/payments/links/:id/send', async (c) => {
   const r = await sendToParent(c.env, repo, s, channel, text, { recordOnStudent: !walkIn });
   if (r.ok)
     await markLinkSent(c.env, link.id, {
-     
-    by: c.get('user').name,
+      by: c.get('user').name,
       byId: c.get('user').id,
       via: channel,
-     
-    to: channel === 'WhatsApp' ? parent.mobile : parent.email,
-    recipient: parent.name, status: r.status,
-  });
+
+      to: channel === 'WhatsApp' ? parent.mobile : parent.email,
+      recipient: parent.name,
+      status: r.status,
+    });
   return c.json({ ok: r.ok, status: r.status }, r.ok ? 200 : 502);
 });
 
@@ -1045,8 +1099,12 @@ api.get('/payments/link-list', async (c) => {
       json_extract(p.data,'$.rc') AS receipt, p.status AS payment_status
     FROM payment_links l
     LEFT JOIN docs e ON e.type='enrollment' AND e.id=l.enrollment_id
-    ${sandboxHistory ? `LEFT JOIN docs original ON original.type='enrollment' AND original.is_test=0
-      AND original.id=json_extract(e.data,'$.sandboxSource')` : ''}
+    ${
+      sandboxHistory
+        ? `LEFT JOIN docs original ON original.type='enrollment' AND original.is_test=0
+      AND original.id=json_extract(e.data,'$.sandboxSource')`
+        : ''
+    }
     LEFT JOIN docs o ON o.type='opp' AND o.id=COALESCE(NULLIF(l.opp_id,''), e.ref2)
     LEFT JOIN json_each(CASE WHEN l.kind='walk-in' AND e.id IS NULL THEN l.draft END) draft_order
       ON json_extract(draft_order.value,'$.coll')='enr' AND json_extract(draft_order.value,'$.id')=l.enrollment_id
@@ -1056,20 +1114,51 @@ api.get('/payments/link-list', async (c) => {
     LEFT JOIN docs lead ON lead.type='lead' AND lead.id=o.ref1
     LEFT JOIN docs p ON p.type='payment' AND p.id=l.payment_id
     WHERE ${linkBranch} IN (${scope})
-    AND (l.is_test=0 ${sandboxHistory ? `OR (l.is_test=1 AND l.provider='easebuzz-test' AND e.is_test=1 AND
-      (original.branch IN (${scope}) OR (original.id IS NULL AND ?)))` : ''})
-    ${own ? `AND (l.created_by_id=? OR l.sent_by_id=? OR (l.created_by_id IS NULL AND l.created_by=?)
-      OR EXISTS (SELECT 1 FROM payment_link_sends h WHERE h.link_id=l.id AND h.sent_by_id=?))` : ''}
+    AND (l.is_test=0 ${
+      sandboxHistory
+        ? `OR (l.is_test=1 AND l.provider='easebuzz-test' AND e.is_test=1 AND
+      (original.branch IN (${scope}) OR (original.id IS NULL AND ?)))`
+        : ''
+    })
+    ${
+      own
+        ? `AND (l.created_by_id=? OR l.sent_by_id=? OR (l.created_by_id IS NULL AND l.created_by=?)
+      OR EXISTS (SELECT 1 FROM payment_link_sends h WHERE h.link_id=l.id AND h.sent_by_id=?))`
+        : ''
+    }
   )`;
-  const binds = [nowIso(), ...u.scope, ...(sandboxHistory ? [...u.scope, u.role === 'System Administrator' ? 1 : 0] : []),
-    ...(own ? [u.id, u.id, u.name, u.id] : [])];
+  const binds = [
+    nowIso(),
+    ...u.scope,
+    ...(sandboxHistory ? [...u.scope, u.role === 'System Administrator' ? 1 : 0] : []),
+    ...(own ? [u.id, u.id, u.name, u.id] : []),
+  ];
   const search = (q.q || '').trim().toLowerCase().slice(0, 200);
   const filter = [
-    q.status === 'paid' ? "effective_status='paid'" : q.status === 'open' ? "effective_status='created'" : q.status === 'unpaid' ? "effective_status NOT IN ('created','paid')" : '1',
+    q.status === 'paid'
+      ? "effective_status='paid'"
+      : q.status === 'open'
+        ? "effective_status='created'"
+        : q.status === 'unpaid'
+          ? "effective_status NOT IN ('created','paid')"
+          : '1',
   ];
   if (search) {
-    const searchable = ['id', 'student', 'student_id', 'parent', 'phone', 'email', 'created_by', 'sent_by', 'sent_to', 'opp', 'enrollment', 'receipt'];
-    const text = searchable.map((field) => `COALESCE(${field},'')`).join(" || char(10) || ");
+    const searchable = [
+      'id',
+      'student',
+      'student_id',
+      'parent',
+      'phone',
+      'email',
+      'created_by',
+      'sent_by',
+      'sent_to',
+      'opp',
+      'enrollment',
+      'receipt',
+    ];
+    const text = searchable.map((field) => `COALESCE(${field},'')`).join(' || char(10) || ');
     filter.push(`(INSTR(LOWER(${text}), ?)>0 OR EXISTS (
       SELECT 1 FROM payment_link_sends h LEFT JOIN docs c ON c.type='comm' AND c.id=h.comm_id
       WHERE h.link_id=links.id AND INSTR(LOWER(COALESCE(h.recipient,'') || char(10) ||
@@ -1079,19 +1168,25 @@ api.get('/payments/link-list', async (c) => {
   const filterBinds = search ? [search, search] : [];
   const sortDirection = q.direction === 'asc' ? 'ASC' : 'DESC';
   const byAmount = q.sort === 'amount';
-  const fx = byAmount ? JSON.stringify(await repo.setting('fx') || {}) : null;
+  const fx = byAmount ? JSON.stringify((await repo.setting('fx')) || {}) : null;
   const order = byAmount
     ? `amount * COALESCE(NULLIF((SELECT value FROM json_each(?) WHERE key=currency),0),1) ${sortDirection}, created_at DESC, id DESC`
     : `created_at ${sortDirection}, id ${sortDirection}`;
 
   const [summaryRows, pageRows] = await db.batch([
-    db.prepare(`${scoped}
+    db
+      .prepare(
+        `${scoped}
       SELECT currency, COUNT(*) AS links, SUM(CASE WHEN ${where} THEN 1 ELSE 0 END) AS matches,
         SUM(effective_status='created') AS open, SUM(effective_status NOT IN ('paid','created')) AS unpaid,
         SUM(effective_status='paid' AND payment_status IS NOT 'Cancelled') AS paid,
         SUM(CASE WHEN effective_status='paid' AND payment_status IS NOT 'Cancelled' THEN amount ELSE 0 END) AS collected
-      FROM links GROUP BY currency`).bind(...binds, ...filterBinds),
-    db.prepare(`${scoped},
+      FROM links GROUP BY currency`,
+      )
+      .bind(...binds, ...filterBinds),
+    db
+      .prepare(
+        `${scoped},
       page AS (SELECT * FROM links WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?)
       SELECT page.*, COALESCE(json_extract(program.data,'$.name'), programme_id) AS prog,
         (SELECT json_group_array(json_object('by', sent_by, 'via', sent_via, 'to', sent_to,
@@ -1101,9 +1196,18 @@ api.get('/payments/link-list', async (c) => {
           FROM payment_link_sends h LEFT JOIN docs c ON c.type='comm' AND c.id=h.comm_id
           WHERE h.link_id=page.id ORDER BY h.sent_at DESC, h.id DESC)) AS send_history
       FROM page LEFT JOIN docs program ON program.type='program' AND program.id=page.programme_id
-      ORDER BY ${order}`).bind(...binds, ...filterBinds, ...(fx === null ? [] : [fx]), limit, offset, ...(fx === null ? [] : [fx])),
+      ORDER BY ${order}`,
+      )
+      .bind(...binds, ...filterBinds, ...(fx === null ? [] : [fx]), limit, offset, ...(fx === null ? [] : [fx])),
   ]);
-  const totals = { links: 0, matches: 0, open: 0, unpaid: 0, paid: 0, collected: [] as { currency: string; amount: number }[] };
+  const totals = {
+    links: 0,
+    matches: 0,
+    open: 0,
+    unpaid: 0,
+    paid: 0,
+    collected: [] as { currency: string; amount: number }[],
+  };
   for (const row of summaryRows.results as any[]) {
     totals.links += row.links;
     totals.matches += row.matches;
@@ -1113,12 +1217,37 @@ api.get('/payments/link-list', async (c) => {
     totals.collected.push({ currency: row.currency, amount: row.collected });
   }
   const items = (pageRows.results as any[]).map((l) => ({
-    id: l.id, url: payLinkUrl(c.env, l.id), provider: l.provider, kind: l.kind || (l.opp_id ? 'opp' : 'collect'), amount: l.amount, currency: l.currency,
-    status: l.effective_status, sandbox: !!l.is_test || l.provider === 'easebuzz-test', applyError: l.apply_error || null, student: l.student, studentId: l.student_id,
-    parent: l.parent, phone: l.phone, email: l.email, branch: l.branch, prog: l.prog, enrollment: l.enrollment, opp: l.opp, lead: l.lead,
-    createdBy: l.created_by, createdAt: l.created_at, expiresAt: l.expires_at,
-    sentBy: l.sent_by, sentVia: l.sent_via, sentTo: l.sent_to, sentAt: l.sent_at, sends: l.sends || 0, sendHistory: JSON.parse(l.send_history),
-    paidAt: l.paid_at, receipt: l.receipt || null, paymentStatus: l.payment_status || null,
+    id: l.id,
+    url: payLinkUrl(c.env, l.id),
+    provider: l.provider,
+    kind: l.kind || (l.opp_id ? 'opp' : 'collect'),
+    amount: l.amount,
+    currency: l.currency,
+    status: l.effective_status,
+    sandbox: !!l.is_test || l.provider === 'easebuzz-test',
+    applyError: l.apply_error || null,
+    student: l.student,
+    studentId: l.student_id,
+    parent: l.parent,
+    phone: l.phone,
+    email: l.email,
+    branch: l.branch,
+    prog: l.prog,
+    enrollment: l.enrollment,
+    opp: l.opp,
+    lead: l.lead,
+    createdBy: l.created_by,
+    createdAt: l.created_at,
+    expiresAt: l.expires_at,
+    sentBy: l.sent_by,
+    sentVia: l.sent_via,
+    sentTo: l.sent_to,
+    sentAt: l.sent_at,
+    sends: l.sends || 0,
+    sendHistory: JSON.parse(l.send_history),
+    paidAt: l.paid_at,
+    receipt: l.receipt || null,
+    paymentStatus: l.payment_status || null,
   }));
   return c.json({ items, own, total: totals.matches, limit, offset, totals });
 });
@@ -1193,7 +1322,9 @@ api.get('/lms/preview/:enrollmentId', async (c) => {
   const attempted = call && (call.requestUrl || call.response);
   const identity = e.sandboxSource ? sandboxIdentity(e) : s;
   const payload = call
-    ? attempted ? call.payload : { ...call.payload, ...lmsParentDetails(identity) }
+    ? attempted
+      ? call.payload
+      : { ...call.payload, ...lmsParentDetails(identity) }
     : lmsEnrolPayload(e, identity, program, cfg.lms, { programmeCode: program?.code, courseId: fee?.courseId });
   const missing = lmsMissing(payload);
   if (!attempted && payload.parent_email && !payload.parent_id) missing.push('verified parent ID');
@@ -1255,8 +1386,11 @@ api.post('/lms/enrolment-check', async (c) => {
     );
   } catch (error) {
     if (!(error instanceof LmsError)) throw error;
-    throw new HttpError(error.retryable ? 503 : 409, error.message,
-      error.code === 'duplicatecredit' ? { code: error.code } : undefined);
+    throw new HttpError(
+      error.retryable ? 503 : 409,
+      error.message,
+      error.code === 'duplicatecredit' ? { code: error.code } : undefined,
+    );
   }
   return c.json({ ok: true });
 });
@@ -1332,7 +1466,10 @@ api.get('/targets', async (c) => {
   const repo = c.get('repo');
   const cfg = await repo.setting<any>('cfg');
   const staff = (await repo.many<any>('staff')).filter(
-    (s) => s.role === 'Counsellor' && u.scope.includes(s.branch) && (u.role !== 'Counsellor' || s.id === u.id),
+    (s) =>
+      s.role === 'Counsellor' &&
+      staffBranches(s).some((b) => u.scope.includes(b)) &&
+      (u.role !== 'Counsellor' || s.id === u.id),
   );
   if (u.role !== 'Counsellor' && !can(perms, u, 'reports', 'V'))
     throw new HttpError(403, `${u.role} cannot view targets`);

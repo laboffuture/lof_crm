@@ -34,18 +34,15 @@ function applyBootstrap(b, keepUi) {
     S.perms.reports.Reception = 'V';
   }
   if (b.me && !['Management', 'System Administrator'].includes(b.me.role)) {
-    var assigned = b.me.branch;
-    if (assigned) {
-      S.dashF = S.dashF || {};
-      S.dashF.branch = assigned;
-      S.lf = S.lf || {};
-      S.lf.branch = assigned;
-      S.rep = S.rep || { id: 'r1', f: {} };
-      S.rep.f = S.rep.f || {};
-      S.rep.f.branch = assigned;
-      S.apF = S.apF || {};
-      S.apF.branch = assigned;
-    }
+    // One branch: locked to it. Several: all of them, or the one the user picked (kept on background refresh).
+    S.rep = S.rep || { id: 'r1', f: {} };
+    S.rep.f = S.rep.f || {};
+    S.dashF = S.dashF || {};
+    S.lf = S.lf || {};
+    S.apF = S.apF || {};
+    [S.dashF, S.lf, S.rep.f, S.apF].forEach(function (f) {
+      f.branch = ownBranchFilter(f.branch);
+    });
   }
   S.lmsServerReady = !!b.server.lmsSecrets;
   S.seq = makeSeq(b.seq);

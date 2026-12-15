@@ -677,7 +677,7 @@ SUB.convert = (d, f) => {
   toast('Opportunity ' + o.id + ' created – lead removed from open workload', 'ok');
   go('opps');
 };
-/** Branches a counsellor can move their own lead to directly: their other branches (Additional branches). */
+/** Branches a counsellor can move their own lead to directly: their other branches. */
 const ownMoveBranches = (l) =>
   me().role === 'Counsellor' && l.cslr === me().id
     ? staffBranches(me()).filter((b) => b !== l.branch && S.branches.some((x) => x.id === b && !x.archived))
@@ -753,7 +753,7 @@ MODALS.reassign = (m) => {
       'rrx',
       [
         { h: 'Counsellor', f: (r) => esc(r.s.name) },
-        { h: 'Branch', f: (r) => r.s.branch },
+        { h: 'Branch', f: (r) => esc(staffBranchNames(r.s)) },
         { h: 'Availability', f: (r) => esc(r.s.avail) },
         { h: 'Weighted load', f: (r) => r.L.w + ' / ' + r.s.max },
         { h: 'Eligibility', f: (r) => (r.why ? bdg(r.why, 'warn') : bdg('Eligible', 'ok')) },

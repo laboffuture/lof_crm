@@ -10,7 +10,8 @@ export type AppEnv = {
   Variables: { user: User; repo: Repo; perms: Record<string, Record<string, string>>; session: SessionRow };
 };
 
-/** A staff member's branches: the home branch plus any additional branches (counsellors covering several branches). */
+/** A staff member's branches as ticked in Staff & Users. `branch` is the first one, `extra` holds the rest; a counsellor
+ *  has the same rights in all of them, so check this list and never `branch` alone. */
 export const staffBranches = (s: { branch?: string; extra?: unknown } | null | undefined): string[] =>
   s ? [...new Set([s.branch, ...(Array.isArray(s.extra) ? s.extra : [])].filter((b): b is string => typeof b === 'string' && !!b))] : [];
 
@@ -23,6 +24,8 @@ export async function loadUser(repo: Repo, staffId: string): Promise<User | null
   const branches = await repo.many<any>('branch');
   if (s.role === 'Management' || s.role === 'System Administrator') {
     scope = branches.map((b) => b.id);
+  } else if (s.role === 'Counsellor') {
+    scope = staffBranches(s); // exactly the branches ticked in Staff & Users
   } else {
     const sc = await repo.setting<Record<string, string[]>>('scope');
     scope = [...new Set([...(Array.isArray(sc[s.id]) ? sc[s.id] : [s.branch]), ...staffBranches(s)])];

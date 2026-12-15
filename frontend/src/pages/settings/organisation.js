@@ -122,7 +122,7 @@ CFG.staff = () =>
       [
         { h: 'Name', f: (s) => `<b>${esc(s.name)}</b><div class="muted xs">${esc(s.emp)} · ${esc(s.email)}</div>` },
         { h: 'Role', f: (s) => esc(s.role) },
-        { h: 'Branch · dept', f: (s) => esc(branchName(s.branch) + ((s.extra || []).length ? ' + ' + s.extra.map(branchName).join(', ') : '') + ' · ' + s.dept) },
+        { h: 'Branch · dept', f: (s) => esc(staffBranchNames(s) + ' · ' + s.dept) },
         { h: 'Programmes handled', f: (s) => esc(s.programs.map(PNAME).join(', ') || '—') },
         { h: 'Employment', f: (s) => stB(s.status) },
         {
@@ -141,6 +141,34 @@ CFG.staff = () =>
     { np: 1, act: `<button class="btn sm primary" data-act="mStaff">${ic('plus')} Add staff</button>` },
   );
 ACT.mStaff = (d) => openModal('staff', { id: d.id });
+/** Branches dropdown with tick boxes. Counsellors can have several and work the same way in each of them; the other
+ *  roles have one. Only the System Administrator can give a counsellor more than one. */
+const staffBranchesLocked = (s) => me().role !== 'System Administrator' && staffBranches(s).length > 1;
+const staffBranchText = (names) => (names.length ? names.join(', ') : 'Select branches');
+function staffBranchField(s) {
+  const on = staffBranches(s),
+    lock = staffBranchesLocked(s);
+  return `<div class="f" data-f="branches"><label id="l_branches">Branches <i>*</i></label><details class="msel"${lock ? ' inert' : ''}><summary aria-labelledby="l_branches v_branches"><span id="v_branches">${esc(staffBranchText(on.map(branchName)))}</span></summary><div class="msel-list">${S.branches
+    .filter((b) => !b.archived || b.id === s.branch)
+    .map(
+      (b) =>
+        `<label><input type="checkbox" name="x_${b.id}" data-change="staffBr"${on.includes(b.id) ? ' checked' : ''}>${esc(b.name)}</label>`,
+    )
+    .join(
+      '',
+    )}</div></details><div class="help">${lock ? 'Only the System Administrator can change this.' : 'Counsellors can have more than one'}</div><div class="fe"></div></div>`;
+}
+CHG.staffBr = (el) => {
+  const boxes = $$('.msel input', el.form),
+    many = el.form.querySelector('[name=role]').value === 'Counsellor' && me().role === 'System Administrator';
+  if (!many && el.type === 'checkbox' && el.checked)
+    boxes.forEach((x) => {
+      if (x !== el) x.checked = false;
+    });
+  $('#v_branches').textContent = staffBranchText(
+    boxes.filter((x) => x.checked).map((x) => branchName(x.name.slice(2))),
+  );
+};
 MODALS.staff = (m) => {
   const s = m.id
     ? S.staff.find((x) => x.id === m.id)
@@ -150,7 +178,7 @@ MODALS.staff = (m) => {
         emp: '',
         email: '',
         mobile: '',
-        branch: 'KRM',
+        branch: '',
         dept: 'Admissions',
         role: 'Counsellor',
         programs: [],
@@ -166,7 +194,7 @@ MODALS.staff = (m) => {
     size: 'lg',
     form: 'staff',
     ok: 'Save staff',
-    body: `<input type="hidden" name="oid" value="${m.id || ''}"><div class="fgrid">${F('Full name', 'name', { v: s.name, req: 1 })}${F('Employee ID', 'emp', { v: s.emp, req: 1 })}${F('Email', 'email', { t: 'email', v: s.email, req: 1 })}${F('Mobile', 'mobile', { v: s.mobile })}${F('Branch', 'branch', { v: s.branch, opts: S.branches.map((b) => [b.id, b.name]) })}${F('Department', 'dept', { v: s.dept })}${F('Role', 'role', { v: s.role, opts: ROLES })}${F('Employment status', 'status', { v: s.status, opts: ['Active', 'On notice', 'Inactive'] })}${F('User access', 'access', { v: s.access, opts: ['Enabled', 'Disabled'] })}${F('Availability', 'avail', { v: s.avail, opts: ['Available', 'On leave', 'Unavailable'] })}${F('Leave from', 'lf', { t: 'date', v: s.leave ? s.leave.from : '' })}${F('Leave to', 'lt', { t: 'date', v: s.leave ? s.leave.to : '' })}${F('Temporary cover (reassignment)', 'backup', { v: s.backup, opts: S.staff.filter((x) => x.role === 'Counsellor' && x.id !== s.id).map((x) => [x.id, x.name]), blank: 'None' })}${F('Maximum weighted workload', 'max', { t: 'number', min: 0, v: s.max, help: 'Counsellors only' })}<div class="sec">Additional branches (counsellors only)</div><div class="f full"><div class="chips">${S.branches.filter((b) => !b.archived).map((b) => `<label class="chip" style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="x_${b.id}"${(s.extra || []).includes(b.id) ? ' checked' : ''}${me().role === 'System Administrator' ? '' : ' disabled'}>${esc(b.name)}</label>`).join('')}</div><div class="help">The counsellor also works on leads of the ticked branches and can be auto-assigned their leads. The home branch above is always included. ${me().role === 'System Administrator' ? '' : 'Only the System Administrator can change this.'}</div></div><div class="sec">Programmes handled (routing eligibility)</div><div class="f full"><div class="chips">${S.programs.map((p) => `<label class="chip" style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="p_${p.id}"${s.programs.includes(p.id) ? ' checked' : ''}>${esc(p.name)}</label>`).join('')}</div></div></div>`,
+    body: `<input type="hidden" name="oid" value="${m.id || ''}"><div class="fgrid">${F('Full name', 'name', { v: s.name, req: 1 })}${F('Employee ID', 'emp', { v: s.emp, req: 1 })}${F('Email', 'email', { t: 'email', v: s.email, req: 1 })}${F('Mobile', 'mobile', { v: s.mobile })}${staffBranchField(s)}${F('Department', 'dept', { v: s.dept })}${F('Role', 'role', { v: s.role, opts: ROLES, chg: 'staffBr' })}${F('Employment status', 'status', { v: s.status, opts: ['Active', 'On notice', 'Inactive'] })}${F('User access', 'access', { v: s.access, opts: ['Enabled', 'Disabled'] })}${F('Availability', 'avail', { v: s.avail, opts: ['Available', 'On leave', 'Unavailable'] })}${F('Leave from', 'lf', { t: 'date', v: s.leave ? s.leave.from : '' })}${F('Leave to', 'lt', { t: 'date', v: s.leave ? s.leave.to : '' })}${F('Temporary cover (reassignment)', 'backup', { v: s.backup, opts: S.staff.filter((x) => x.role === 'Counsellor' && x.id !== s.id).map((x) => [x.id, x.name]), blank: 'None' })}${F('Maximum weighted workload', 'max', { t: 'number', min: 0, v: s.max, help: 'Counsellors only' })}<div class="sec">Programmes handled (routing eligibility)</div><div class="f full"><div class="chips">${S.programs.map((p) => `<label class="chip" style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="p_${p.id}"${s.programs.includes(p.id) ? ' checked' : ''}>${esc(p.name)}</label>`).join('')}</div></div></div>`,
   };
 };
 SUB.staff = (d, f) => {
@@ -184,12 +212,21 @@ SUB.staff = (d, f) => {
     setErr(f, 'lf', 'Enter leave dates for “On leave”');
     return;
   }
+  // The current first branch stays first while it is ticked (its currency is used for targets)
+  const old = oid ? S.staff.find((s) => s.id === oid) : null;
+  let brs = S.branches.filter((b) => d['x_' + b.id]).map((b) => b.id);
+  if (old && staffBranchesLocked(old)) brs = staffBranches(old);
+  else if (old && brs.includes(old.branch)) brs = [old.branch, ...brs.filter((b) => b !== old.branch)];
+  if (!brs.length || (brs.length > 1 && d.role !== 'Counsellor')) {
+    setErr(f, 'branches', brs.length ? 'Only counsellors can have more than one branch' : 'Select at least one branch');
+    return;
+  }
   const o = {
     name: d.name,
     emp: d.emp,
     email: d.email,
     mobile: d.mobile,
-    branch: d.branch,
+    branch: brs[0],
     dept: d.dept,
     role: d.role,
     status: d.status,
@@ -198,12 +235,7 @@ SUB.staff = (d, f) => {
     max: +d.max || 0,
     backup: d.backup,
     programs: S.programs.filter((p) => d['p_' + p.id]).map((p) => p.id),
-    extra:
-      d.role !== 'Counsellor'
-        ? []
-        : me().role === 'System Administrator'
-          ? S.branches.filter((b) => !b.archived && b.id !== d.branch && d['x_' + b.id]).map((b) => b.id)
-          : ((oid && S.staff.find((s) => s.id === oid).extra) || []).filter((b) => b !== d.branch),
+    extra: brs.slice(1),
     leave: d.avail !== 'Available' && d.lf ? { from: d.lf, to: d.lt, reason: 'Leave' } : null,
   };
   if (oid)
@@ -213,7 +245,7 @@ SUB.staff = (d, f) => {
     );
   else S.staff.push(Object.assign({ id: 'S' + (20 + S.staff.length) }, o));
   closeModal();
-  cfgSave('Staff ' + d.name, d.role + ', ' + branchName(d.branch) + ', programmes: ' + o.programs.length);
+  cfgSave('Staff ' + d.name, d.role + ', ' + brs.map(branchName).join(', ') + ', programmes: ' + o.programs.length);
 };
 /* roles */
 const RES_LABEL = {
