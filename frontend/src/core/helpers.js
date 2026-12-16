@@ -16,6 +16,8 @@ const esc = (s) =>
   );
 const dayKey = (iso) => new Date(iso).toLocaleDateString('en-CA', { timeZone: TZ });
 let TODAY = dayKey(NOW.toISOString());
+// Is a date in this calendar month (ym = YYYY-MM, default the current one)?
+const inMonth = (iso, ym = TODAY.slice(0, 7)) => !!iso && dayKey(iso).startsWith(ym);
 let dateTap = null; // while a list looks for the date of a cell (ui/table-filter.js): the dates it formats
 const fD = (i) => {
   if (!i) return '—';

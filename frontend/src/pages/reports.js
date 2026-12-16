@@ -150,15 +150,15 @@ const REP = {
     const rows = RB()
       .filter((b) => b.tAdm)
       .map((b) => {
-        const a = S.enr.filter((e) => e.branch === b.id && e.date.startsWith('2026-10')).length,
+        const a = admissionsIn(b.id),
           r = S.pay
-            .filter((p) => p.status !== 'Cancelled' && p.branch === b.id && dayKey(p.at).startsWith('2026-10'))
+            .filter((p) => p.status !== 'Cancelled' && p.branch === b.id && inMonth(p.at))
             .reduce((x, p) => x + p.amt, 0);
         return [b.name, b.tAdm, a, pct(a, b.tAdm), money(b.tRev, b.cur), money(r, b.cur), pct(r, b.tRev)];
       });
     return {
       cols: [
-        'Branch (October 2026)',
+        `Branch (${monthName(curMonth())})`,
         'Admissions target',
         'Achieved',
         '% of target',
