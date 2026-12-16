@@ -16,6 +16,8 @@ const esc = (s) =>
   );
 const dayKey = (iso) => new Date(iso).toLocaleDateString('en-CA', { timeZone: TZ });
 let TODAY = dayKey(NOW.toISOString());
+// Is a date in this calendar month (ym = YYYY-MM, default the current one)?
+const inMonth = (iso, ym = TODAY.slice(0, 7)) => !!iso && dayKey(iso).startsWith(ym);
 const fD = (i) =>
   i ? new Date(i).toLocaleDateString('en-GB', { timeZone: TZ, day: '2-digit', month: 'short', year: 'numeric' }) : '—';
 const fT = (i) => new Date(i).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' });

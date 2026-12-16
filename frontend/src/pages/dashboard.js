@@ -1,7 +1,7 @@
 /* View helpers shared by pages, and the role-based dashboard. */
 /* ====== helpers for views ====== */
 const inRange = (iso, r) =>
-  r === 'all' || (r === 'month' ? dayKey(iso).startsWith('2026-10') : NOW - new Date(iso) <= +r * 864e5);
+  r === 'all' || (r === 'month' ? inMonth(iso) : NOW - new Date(iso) <= +r * 864e5);
 let optBranches = () => S.branches.filter((b) => inScope(b.id)).map((b) => [b.id, b.name]);
 // Active programmes; with a branch, only those the System Administrator has made available at that branch
 const optProgs = (b) => {
@@ -33,6 +33,9 @@ function visOpps() {
   const u = me();
   return S.opps.filter((o) => inScope(o.branch) && (u.role !== 'Counsellor' || o.cslr === u.id || true));
 }
+// Admissions of a month: enrolments shown on the Enrollments page (sandbox checkout copies are not admissions)
+const admissionsIn = (branch, ym) =>
+  S.enr.filter((e) => !e.sandboxSource && e.branch === branch && inMonth(e.date, ym)).length;
 function dashData() {
   const u = me(),
     F = S.dashF;
@@ -66,13 +69,14 @@ function pageDashboard() {
   const pt = tasks.filter((t) => t.status === 'Pending');
   const enrM = S.enr.filter(
     (e) =>
+      !e.sandboxSource &&
       inScope(e.branch) &&
-      e.date.startsWith('2026-10') &&
+      inMonth(e.date) &&
       (!F.branch || e.branch === F.branch) &&
       (role !== 'Counsellor' || (e.opp && oppById(e.opp) && oppById(e.opp).cslr === u.id)),
   );
   const revM = S.pay
-    .filter((p) => inScope(p.branch) && dayKey(p.at).startsWith('2026-10') && (!F.branch || p.branch === F.branch))
+    .filter((p) => p.status !== 'Cancelled' && inScope(p.branch) && inMonth(p.at) && (!F.branch || p.branch === F.branch))
     .reduce((a, p) => a + toAED(p.amt, p.cur), 0);
   const K = {
     newToday: () =>
@@ -282,7 +286,7 @@ function pageDashboard() {
     brs
       .map((b) => ({
         l: b[1] + ' – admissions',
-        v: S.enr.filter((e) => e.branch === b[0] && e.date.startsWith('2026-10')).length,
+        v: admissionsIn(b[0]),
         go: goA('enrollments'),
       }))
       .concat(
@@ -291,7 +295,7 @@ function pageDashboard() {
           v:
             Math.round(
               S.pay
-                .filter((p) => p.status !== 'Cancelled' && p.branch === b[0] && dayKey(p.at).startsWith('2026-10'))
+                .filter((p) => p.status !== 'Cancelled' && p.branch === b[0] && inMonth(p.at))
                 .reduce((a, p) => a + toAED(p.amt, p.cur), 0) / 100,
             ) / 10,
           c: 'var(--c2)',
@@ -322,14 +326,13 @@ function pageDashboard() {
       }),
     { fmt: (v) => v + '%', max: 100 },
   );
-  const mths = ['May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct'];
+  const yms = [-5, -4, -3, -2, -1, 0].map((n) => monthAdd(curMonth(), n));
+  const mths = yms.map((ym) => monthName(ym).slice(0, 3));
+  // S.hist holds stored admissions for May–Sep 2026 only; every later month is counted from the enrolments
+  const HIST = ['2026-05', '2026-06', '2026-07', '2026-08', '2026-09'];
   const tgt = brs.reduce((a, b) => a + S.branches.find((x) => x.id === b[0]).tAdm, 0);
-  const ach = mths.map((m, i) =>
-    brs.reduce(
-      (a, b) =>
-        a + (i < 5 ? S.hist[b[0]][i] : S.enr.filter((e) => e.branch === b[0] && e.date.startsWith('2026-10')).length),
-      0,
-    ),
+  const ach = yms.map((ym) =>
+    brs.reduce((a, b) => a + (HIST.includes(ym) ? S.hist[b[0]]?.[HIST.indexOf(ym)] || 0 : admissionsIn(b[0], ym)), 0),
   );
   const mx = Math.max(tgt, ...ach, 1);
   const tva = `<svg viewBox="0 0 360 150" width="100%" role="img" aria-label="Monthly target versus achievement">${[0, 0.5, 1].map((f) => `<line x1="30" x2="350" y1="${120 - f * 100}" y2="${120 - f * 100}" stroke="var(--line2)"/><text x="26" y="${123 - f * 100}" text-anchor="end" font-size="9" fill="var(--muted)">${Math.round(mx * f)}</text>`).join('')}${mths.map((m, i) => `<rect x="${42 + i * 52}" y="${120 - (ach[i] / mx) * 100}" width="26" height="${(ach[i] / mx) * 100}" fill="var(--c1)" rx="2"><title>${m}: ${ach[i]} admissions</title></rect><text x="${55 + i * 52}" y="136" text-anchor="middle" font-size="10" fill="var(--muted)">${m}</text><text x="${55 + i * 52}" y="${116 - (ach[i] / mx) * 100}" text-anchor="middle" font-size="9" fill="var(--fg)">${ach[i]}</text>`).join('')}<line x1="30" x2="350" y1="${120 - (tgt / mx) * 100}" y2="${120 - (tgt / mx) * 100}" stroke="var(--c5)" stroke-dasharray="4 3" stroke-width="1.5"/><text x="350" y="${114 - (tgt / mx) * 100}" text-anchor="end" font-size="9" fill="var(--c5)">Monthly target ${tgt}</text></svg><div class="legend"><span><i style="background:var(--c1)"></i>Admissions achieved</span><span><i style="background:var(--c5)"></i>Target</span></div>`;
