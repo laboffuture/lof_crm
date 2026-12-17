@@ -8,6 +8,7 @@ import { api } from './routes/api';
 import { webhooks } from './routes/webhooks';
 import { admin } from './routes/admin';
 import { sell } from './routes/sell';
+import { helpdesk } from './routes/helpdesk';
 import { testingRoutes } from './routes/testing';
 import mail from './routes/mail';
 import { cron, queueConsumer } from './jobs';
@@ -48,6 +49,7 @@ app.route('/api/v1/auth', auth);
 app.route('/api/v1/testing', testingRoutes(app));
 app.route('/api/v1/admin', admin);
 app.route('/api/v1/sell', sell);
+app.route('/api/v1/helpdesk', helpdesk);
 app.route('/api/v1/mail', mail);
 app.route('/api/v1', api);
 app.use('/webhooks/*', async (c, next) => {

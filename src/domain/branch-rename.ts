@@ -43,6 +43,12 @@ export async function renameBranch(repo: Repo, fromRaw: unknown, toRaw: unknown)
     delete hist[from];
   }
 
+  const helpdesk = await repo.setting<{ areas?: Record<string, string[]> }>('helpdesk');
+  if (helpdesk.areas && from in helpdesk.areas) {
+    helpdesk.areas[to] = helpdesk.areas[from];
+    delete helpdesk.areas[from];
+  }
+
   const touch = "version=version+1, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), updated_by=?";
   const res = await db.batch([
     db
@@ -87,6 +93,7 @@ export async function renameBranch(repo: Repo, fromRaw: unknown, toRaw: unknown)
     repo.putSettingStmt('cfg', cfg),
     repo.putSettingStmt('scope', scope),
     repo.putSettingStmt('hist', hist),
+    ...(helpdesk.areas ? [repo.putSettingStmt('helpdesk', helpdesk)] : []),
   ]);
   return { from, to, records: res[1].meta.changes ?? 0 };
 }

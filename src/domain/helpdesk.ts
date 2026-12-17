@@ -1,0 +1,561 @@
+// Helpdesk: staff raise tickets, the team of the category handles them, and everyone gets the same report over the
+// tickets they may see. Priority, routing, status changes and the SLA clock are decided here, never by the browser.
+import type { Repo } from '../lib/db';
+import { nowIso } from '../lib/db';
+import { can, inList, staffBranches } from '../lib/auth';
+import { indexFor } from '../lib/indexing';
+import { HttpError, type User } from '../types';
+import { addAudit, auditStmt, notify } from './core';
+
+const H = 3600e3;
+const DAY = 24 * H;
+/** Closed tickets stay in the lists and reports this long; open ones always. */
+export const HD_DAYS = 365;
+export const HD_PRIOS = ['Critical', 'High', 'Medium', 'Low'] as const;
+type Prio = (typeof HD_PRIOS)[number];
+export const HD_OPEN = ['New', 'Assigned', 'In progress', 'On hold', 'Reopened'];
+export const HD_ROOTS = [
+  'Hardware failure',
+  'Wear & tear',
+  'Config / software',
+  'User training',
+  'Network / ISP',
+  'Vendor delay',
+  'Stock-out',
+  'Access / permissions',
+  'Process gap',
+  'No fault found',
+];
+export const HD_HOLDS = [
+  'Waiting for requester',
+  'Waiting for vendor',
+  'Waiting for approval',
+  'Waiting for spare part',
+];
+const cat = (name: string, team: string, prio: Prio, ...subs: string[]) => ({ name, team, prio, subs });
+export const HD_CATS: Record<string, ReturnType<typeof cat>> = {
+  it: cat(
+    'IT & Hardware',
+    'IT & Platform',
+    'Medium',
+    'Workstation / PC',
+    'Projector / display',
+    'Network / Wi-Fi',
+    'Printer / scanner',
+    'Email & accounts',
+  ),
+  lms: cat(
+    'LMS & Student Portal',
+    'IT & Platform',
+    'Medium',
+    'Login / access',
+    'Course content / SCORM',
+    'Gamification / points',
+    'Reports / progress',
+  ),
+  crm: cat(
+    'CRM & Sales Tool',
+    'IT & Platform',
+    'Medium',
+    'Access / permissions',
+    'Lead / admission data',
+    'Invoice / payment entry',
+    'Slot booking',
+  ),
+  lab: cat(
+    'Lab Equipment & Kits',
+    'Operations & Labs',
+    'High',
+    'Robotics kit',
+    '3D printer',
+    'Drone / sensor',
+    'Telescope / optics',
+    'Tools & consumables',
+  ),
+  inv: cat(
+    'Inventory & Stock',
+    'Operations & Labs',
+    'Medium',
+    'DIY kit shortage',
+    'Damaged stock',
+    'Stock count mismatch',
+  ),
+  fac: cat(
+    'Facilities & Maintenance',
+    'Facilities',
+    'Medium',
+    'Air conditioning',
+    'Electrical / lighting',
+    'Plumbing',
+    'Cleaning',
+  ),
+  fin: cat('Finance & Payments', 'Finance', 'Medium', 'Card machine / POS', 'Refund request', 'Invoice correction'),
+  hr: cat('HR & Admin', 'HR & Admin', 'Low', 'Access card / keys', 'Leave / attendance', 'Asset request'),
+  saf: cat(
+    'Safety & Safeguarding',
+    'Safeguarding',
+    'High',
+    'Student incident',
+    'Equipment hazard',
+    'Visitor / access concern',
+  ),
+};
+export const HD_TEAMS = [...new Set(Object.values(HD_CATS).map((c) => c.team))];
+const PRIVATE_CAT = 'saf'; // seen only by the requester, the assignee, the Safeguarding team and the all-branch roles
+const DEFAULT_SLA: Record<Prio, number> = { Critical: 4, High: 8, Medium: 24, Low: 72 };
+const DEFAULT_AREAS = ['Reception', 'Lab 1', 'Lab 2', 'Classroom', 'Store', 'Office'];
+
+export interface HelpdeskCfg {
+  sla: Record<Prio, number>;
+  areas: Record<string, string[]>; // per branch; a branch without a list uses defaultAreas
+  defaultAreas: string[];
+  teams: Record<string, string[]>; // team → staff ids
+}
+export interface Viewer {
+  user: User;
+  all: boolean;
+  branches: string[]; // branches whose tickets are visible
+  teams: string[];
+  edit: boolean;
+}
+
+const line = (v: unknown, n: number) =>
+  String(v ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, n);
+const para = (v: unknown, n: number) =>
+  String(v ?? '')
+    .replace(/\r\n?/g, '\n')
+    .trim()
+    .slice(0, n);
+const bad = (field: string, message: string) => new HttpError(422, message, { field });
+
+export async function helpdeskCfg(repo: Repo): Promise<HelpdeskCfg> {
+  const s = await repo.setting<Partial<HelpdeskCfg>>('helpdesk');
+  return {
+    sla: { ...DEFAULT_SLA, ...(s.sla || {}) },
+    areas: s.areas || {},
+    defaultAreas: DEFAULT_AREAS,
+    teams: Object.fromEntries(HD_TEAMS.map((t) => [t, s.teams?.[t] || []])),
+  };
+}
+const areasOf = (cfg: HelpdeskCfg, branch: string) =>
+  cfg.areas[branch]?.length ? cfg.areas[branch] : cfg.defaultAreas;
+
+// ---------------------------------------------------------------- who sees and who handles
+const ALL_VIEW = ['Management', 'System Administrator'];
+const BRANCH_VIEW = ['Centre Administrator', 'Admissions Head', 'Reception'];
+type Perms = Record<string, Record<string, string>>;
+
+/** Management and System Administrator: everything. Branch roles: their branches. Counsellor: own tickets only.
+ *  Members of a support team also see the tickets of their team. */
+export function viewerOf(cfg: HelpdeskCfg, perms: Perms, user: User): Viewer {
+  return {
+    user,
+    all: ALL_VIEW.includes(user.role),
+    branches: BRANCH_VIEW.includes(user.role) ? user.scope : [],
+    teams: HD_TEAMS.filter((t) => cfg.teams[t].includes(user.id)),
+    edit: can(perms, user, 'helpdesk', 'E'),
+  };
+}
+const inTeam = (v: Viewer, t: any) => v.teams.includes(HD_CATS[t.cat]?.team);
+const inBranches = (v: Viewer, t: any) => t.cat !== PRIVATE_CAT && v.branches.includes(t.branch);
+export const canSee = (v: Viewer, t: any) =>
+  v.all || t.by === v.user.id || t.asg === v.user.id || inTeam(v, t) || inBranches(v, t);
+export const canHandle = (v: Viewer, t: any) =>
+  t.asg === v.user.id || inTeam(v, t) || (v.edit && (v.all || inBranches(v, t)));
+
+/** Staff who may be given this ticket: the team, and everyone else who has the right to handle it. */
+async function handlersOf(repo: Repo, cfg: HelpdeskCfg, perms: Perms, t: any) {
+  const [staff, scope] = await Promise.all([repo.many<any>('staff'), repo.setting<Record<string, string[]>>('scope')]);
+  const team = cfg.teams[HD_CATS[t.cat].team];
+  return staff
+    .filter((s) => s.status !== 'Inactive' && s.access !== 'Disabled' && !s.archived)
+    .filter((s) => {
+      const user: User = {
+        id: s.id,
+        name: s.name,
+        role: s.role,
+        branch: s.branch,
+        email: '',
+        scope: [...(Array.isArray(scope[s.id]) ? scope[s.id] : []), ...staffBranches(s)],
+      };
+      return can(perms, user, 'helpdesk', 'V') && canHandle(viewerOf(cfg, perms, user), { ...t, asg: null });
+    })
+    .map((s) => ({ id: s.id as string, name: s.name as string, role: s.role as string, team: team.includes(s.id) }))
+    .sort((a, b) => Number(b.team) - Number(a.team) || a.name.localeCompare(b.name));
+}
+
+// ---------------------------------------------------------------- SLA
+/** Deadline in ms. Time on hold, and time waiting for the requester to check a fix that failed, does not count. */
+export const dueAt = (cfg: HelpdeskCfg, t: any, now = Date.now()) =>
+  Date.parse(t.at) +
+  cfg.sla[t.prio as Prio] * H +
+  (t.held || 0) +
+  (t.status === 'On hold' && t.holdAt ? now - Date.parse(t.holdAt) : 0);
+
+export function priorityFor(key: string, impact: unknown): Prio {
+  const base = HD_CATS[key].prio;
+  if (key === PRIVATE_CAT) return impact === 'block' ? 'Critical' : 'High';
+  if (impact === 'block') return base === 'Low' ? 'Medium' : 'High';
+  return impact === 'minor' ? 'Low' : base;
+}
+
+// ---------------------------------------------------------------- notifications
+/** One notification per person, so that one reader does not mark it read for the others. */
+async function tell(repo: Repo, ids: (string | null | undefined)[], t: any, text: string, sev = 'info') {
+  for (const id of new Set(ids)) {
+    if (!id) continue;
+    try {
+      await notify(repo, { type: 'helpdesk', sev, text, route: { page: 'hdTickets', open: t.id }, to: [id] });
+    } catch (e) {
+      console.error('helpdesk notification failed', t.id, e); // the ticket itself is saved
+    }
+  }
+}
+const staffWith = async (repo: Repo, role: string) =>
+  (await repo.many<any>('staff', "owner=? AND status<>'Inactive'", [role]))
+    .filter((s) => s.access !== 'Disabled')
+    .map((s) => s.id as string);
+const teamOrAdmins = async (repo: Repo, cfg: HelpdeskCfg, t: any) => {
+  const team = cfg.teams[HD_CATS[t.cat].team];
+  return team.length ? team : staffWith(repo, 'System Administrator');
+};
+/** Ticket in a notification; the subject of a safeguarding ticket is never repeated there. */
+const label = (t: any) => `${t.id} · ${t.cat === PRIVATE_CAT ? HD_CATS[t.cat].name : t.title}`;
+
+// ---------------------------------------------------------------- reading
+const lite = ({ act: _act, desc: _desc, key: _key, ...t }: any) => t;
+const detail = (v: Viewer, t: any) => {
+  const { key: _key, ...x } = t;
+  return canHandle(v, t) ? x : { ...x, act: t.act.filter((e: any) => e.type !== 'note') };
+};
+
+export async function listTickets(repo: Repo, v: Viewer) {
+  const binds: unknown[] = [...HD_OPEN, new Date(Date.now() - HD_DAYS * DAY).toISOString()];
+  let where = `(status IN (${inList(HD_OPEN)}) OR at>=?)`;
+  if (!v.all) {
+    const cats = Object.keys(HD_CATS).filter((k) => v.teams.includes(HD_CATS[k].team));
+    where += ` AND (owner=? OR ref1=? OR branch IN (${inList(v.branches)}) OR json_extract(data,'$.cat') IN (${inList(cats)}))`;
+    binds.push(v.user.id, v.user.id, ...v.branches, ...cats);
+  }
+  return (await repo.many<any>('ticket', where, binds, 'at DESC, id DESC'))
+    .filter((t) => canSee(v, t))
+    .map((t) => ({ ...lite(t), mine: canHandle(v, t) }));
+}
+
+async function load(repo: Repo, v: Viewer, id: string) {
+  const row = await repo.getRow('ticket', id);
+  const t = row && JSON.parse(row.data);
+  if (!t || !canSee(v, t)) throw new HttpError(404, 'Ticket not found');
+  return { t, version: row.version as number };
+}
+export async function getTicket(repo: Repo, cfg: HelpdeskCfg, perms: Perms, v: Viewer, id: string) {
+  const { t } = await load(repo, v, id);
+  const mine = canHandle(v, t);
+  return { ticket: { ...detail(v, t), mine }, assignees: mine ? await handlersOf(repo, cfg, perms, t) : [] };
+}
+
+const raiseBranches = async (repo: Repo, user: User) =>
+  (await repo.many<any>('branch')).filter((b) => !b.archived && b.status !== 'Closed' && user.scope.includes(b.id));
+export const raiseAt = async (repo: Repo, cfg: HelpdeskCfg, user: User) =>
+  (await raiseBranches(repo, user)).map((b) => ({
+    id: b.id as string,
+    name: b.name as string,
+    areas: areasOf(cfg, b.id),
+  }));
+
+/** Same issue at the same branch: what is open now and how often it came up. No names, subjects or safety tickets. */
+export async function similarTickets(repo: Repo, user: User, q: Record<string, string>) {
+  if (!q.branch || !user.scope.includes(q.branch)) throw new HttpError(403, 'Outside your branch access');
+  if (!Object.hasOwn(HD_CATS, q.cat || '') || q.cat === PRIVATE_CAT) return { open: [], recent: 0 };
+  const since = new Date(Date.now() - 30 * DAY).toISOString();
+  const rows = (
+    await repo.many<any>(
+      'ticket',
+      `branch=? AND json_extract(data,'$.cat')=? AND (status IN (${inList(HD_OPEN)}) OR at>=?)`,
+      [q.branch, q.cat, ...HD_OPEN, since],
+      'at DESC',
+    )
+  ).filter((t) => !t.problem && (!q.sub || t.sub === q.sub));
+  return {
+    open: rows
+      .filter((t) => HD_OPEN.includes(t.status))
+      .slice(0, 4)
+      .map((t) => ({ id: t.id, sub: t.sub, area: t.area, status: t.status, at: t.at })),
+    recent: rows.filter((t) => t.area === q.area && t.at >= since).length,
+  };
+}
+
+// ---------------------------------------------------------------- raising
+export async function raiseTicket(repo: Repo, cfg: HelpdeskCfg, v: Viewer, body: any) {
+  const user = v.user,
+    key = String(body?.key || '');
+  if (!/^[A-Za-z0-9-]{16,64}$/.test(key)) throw new HttpError(400, 'Missing form key');
+  const earlier = async () => (await repo.many<any>('ticket', 'ref2=? AND owner=?', [key, user.id]))[0];
+  const done = await earlier();
+  if (done) return { ticket: detail(v, done), repeated: true };
+
+  const k = String(body?.cat || ''),
+    c = Object.hasOwn(HD_CATS, k) ? HD_CATS[k] : null;
+  if (!c) throw bad('cat', 'Choose a category');
+  if (!c.subs.includes(body?.sub)) throw bad('sub', 'Choose a sub-category');
+  const b = (await raiseBranches(repo, user)).find((x) => x.id === body?.branch);
+  if (!b) throw bad('branch', 'Choose one of your branches');
+  const problem = body?.problem === true;
+  if (problem && !v.edit) throw new HttpError(403, `${user.role} cannot raise a problem ticket`);
+  // A problem ticket keeps the area of the tickets it is about, even when that area was renamed since
+  const area = line(body?.area, 60);
+  if (!area || (!problem && !areasOf(cfg, b.id).includes(area))) throw bad('area', 'Choose the area');
+  const title = line(body?.title, 120),
+    desc = para(body?.desc, 4000);
+  if (!title) throw bad('title', 'Add a short subject');
+  if (desc.length < 10) throw bad('desc', 'Describe what happened in a sentence or two');
+
+  const at = nowIso();
+  const first =
+    (problem ? 'Problem ticket raised from the repeat-issue report' : 'Ticket raised') + ', routed to ' + c.team;
+  const t: any = {
+    id: await repo.newId('ticket'),
+    key,
+    at,
+    by: user.id,
+    byName: user.name,
+    byRole: user.role,
+    branch: b.id,
+    area,
+    cat: k,
+    sub: body.sub,
+    title,
+    desc,
+    asset: line(body?.asset, 60),
+    prio: problem ? 'High' : priorityFor(k, body?.impact),
+    status: 'New',
+    asg: null,
+    asgName: '',
+    resolvedAt: null,
+    closedAt: null,
+    root: '',
+    reopens: 0,
+    hold: '',
+    holdAt: null,
+    held: 0, // ms that do not count for the SLA
+    warned: 0, // reminders already sent
+    ...(problem ? { problem: true } : {}),
+    act: [{ at, by: user.id, name: user.name, type: 'status', text: first }],
+  };
+  try {
+    await repo.db.batch([
+      await repo.createStmt('ticket', t),
+      await auditStmt(repo, 'Helpdesk ticket raised', t.id, `${c.name} · ${b.name} · ${t.prio}`),
+    ]);
+  } catch (e) {
+    const again = await earlier(); // the same form arrived twice at the same moment
+    if (again) return { ticket: detail(v, again), repeated: true };
+    throw e;
+  }
+  const team = (await teamOrAdmins(repo, cfg, t)).filter((id) => id !== user.id);
+  const urgent = t.prio === 'Critical' || k === PRIVATE_CAT;
+  await tell(repo, team, t, `New helpdesk ticket: ${label(t)} (${t.prio}, ${b.name})`, urgent ? 'crit' : 'info');
+  return { ticket: detail(v, t), repeated: false };
+}
+
+// ---------------------------------------------------------------- handling
+/** Saves only when nobody else changed the ticket since it was read. */
+async function save(repo: Repo, t: any, version: number) {
+  const c = indexFor('ticket', t);
+  const r = await repo.db
+    .prepare(
+      "UPDATE docs SET status=?,ref1=?,data=?,version=version+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),updated_by=? WHERE type='ticket' AND id=? AND version=?",
+    )
+    .bind(c.status, c.ref1, JSON.stringify(t), repo.actor, t.id, version)
+    .run();
+  return (r.meta.changes ?? 0) > 0;
+}
+
+export async function actOnTicket(repo: Repo, cfg: HelpdeskCfg, perms: Perms, v: Viewer, id: string, body: any) {
+  const { t, version } = await load(repo, v, id);
+  const user = v.user,
+    at = nowIso(),
+    act = String(body?.do || ''),
+    from = t.status as string;
+  const handler = canHandle(v, t),
+    requester = t.by === user.id;
+  const log = (text: string, type = 'status') => t.act.push({ at, by: user.id, name: user.name, type, text });
+  const only = (ok: boolean) => {
+    if (!ok) throw new HttpError(403, 'You cannot do this on this ticket');
+  };
+  const when = (...st: string[]) => {
+    if (!st.includes(from)) throw new HttpError(409, `The ticket is now "${from}" – reload it and try again`);
+  };
+  const endHold = () => {
+    if (from === 'On hold' && t.holdAt) t.held = (t.held || 0) + (Date.parse(at) - Date.parse(t.holdAt));
+    t.holdAt = null;
+    t.hold = '';
+  };
+  const give = (p: { id: string; name: string }) => {
+    t.asg = p.id;
+    t.asgName = p.name;
+    if (t.status === 'New') t.status = 'Assigned';
+    log('Assigned to ' + p.name);
+  };
+  if (t.act.length >= 500) throw new HttpError(409, 'This ticket has too many entries – raise a new one');
+  let told: { to: string | null; text: string; sev?: string } | null = null;
+
+  switch (act) {
+    case 'assign': {
+      only(handler);
+      when(...HD_OPEN);
+      if (!body?.to) {
+        if (!t.asg) break;
+        t.asg = null;
+        t.asgName = '';
+        if (from === 'Assigned') t.status = 'New';
+        log('Unassigned');
+        break;
+      }
+      const p = (await handlersOf(repo, cfg, perms, t)).find((x) => x.id === body.to);
+      if (!p) throw bad('to', 'This person cannot handle the ticket');
+      if (p.id === t.asg) break;
+      give(p);
+      told = { to: p.id, text: `Helpdesk ticket assigned to you: ${label(t)} (${t.prio})` };
+      break;
+    }
+    case 'start':
+      only(handler);
+      when('New', 'Assigned', 'On hold', 'Reopened');
+      if (!t.asg) give(user);
+      endHold();
+      t.status = 'In progress';
+      log(from === 'On hold' ? 'Work resumed' : 'Work started');
+      break;
+    case 'hold':
+      only(handler);
+      when('Assigned', 'In progress', 'Reopened');
+      if (!HD_HOLDS.includes(body?.reason)) throw bad('reason', 'Choose a reason');
+      Object.assign(t, { status: 'On hold', hold: body.reason, holdAt: at });
+      log('Put on hold: ' + t.hold);
+      if (t.hold === HD_HOLDS[0]) told = { to: t.by, text: `Helpdesk is waiting for you: ${label(t)}`, sev: 'warn' };
+      break;
+    case 'resolve': {
+      only(handler);
+      when('In progress');
+      if (!HD_ROOTS.includes(body?.root)) throw bad('root', 'Choose a root cause');
+      const note = para(body?.note, 2000);
+      if (!note) throw bad('note', 'Say what was done');
+      Object.assign(t, { status: 'Resolved', resolvedAt: at, root: body.root });
+      log(`Resolved. Root cause: ${t.root}. ${note}`);
+      told = { to: t.by, text: `Helpdesk ticket resolved – please confirm: ${label(t)}`, sev: 'ok' };
+      break;
+    }
+    case 'close':
+      only(handler || requester);
+      when('Resolved');
+      Object.assign(t, { status: 'Closed', closedAt: at });
+      log(requester ? 'Requester confirmed and closed' : 'Closed');
+      break;
+    case 'reopen': {
+      only(handler || requester);
+      when('Resolved');
+      const why = para(body?.text, 2000);
+      if (!why) throw bad('text', 'Say what is still wrong');
+      t.held = (t.held || 0) + (Date.parse(at) - Date.parse(t.resolvedAt));
+      Object.assign(t, { status: 'Reopened', resolvedAt: null, reopens: t.reopens + 1 });
+      log('Reopened: ' + why);
+      told = { to: t.asg, text: `Helpdesk ticket reopened: ${label(t)}`, sev: 'warn' };
+      break;
+    }
+    case 'cancel':
+      only(handler || (requester && from === 'New'));
+      when(...HD_OPEN);
+      endHold();
+      Object.assign(t, { status: 'Cancelled', closedAt: at });
+      log('Ticket cancelled');
+      told = { to: t.by, text: `Helpdesk ticket cancelled: ${label(t)}` };
+      break;
+    case 'comment': {
+      when(...HD_OPEN, 'Resolved');
+      const text = para(body?.text, 2000);
+      if (!text) throw bad('text', 'Write a comment first');
+      if (body?.internal) only(handler);
+      log(text, body?.internal ? 'note' : 'comment');
+      if (!body?.internal) told = { to: requester ? t.asg : t.by, text: `New comment on ${label(t)}` };
+      break;
+    }
+    default:
+      throw new HttpError(400, 'Unknown action');
+  }
+  if (!(await save(repo, t, version)))
+    throw new HttpError(409, 'Someone else changed this ticket meanwhile – reload it and try again');
+  if (act !== 'comment')
+    await addAudit(repo, 'Helpdesk ticket: ' + act, t.id, `${from} → ${t.status}${t.asgName ? ' · ' + t.asgName : ''}`);
+  if (told && told.to !== user.id) await tell(repo, [told.to], t, told.text, told.sev);
+  // Handing a ticket to someone else can take it out of the own view
+  if (!canSee(v, t)) return { ticket: null, assignees: [] };
+  return getTicket(repo, cfg, perms, v, id);
+}
+
+// ---------------------------------------------------------------- settings
+export async function saveHelpdeskCfg(repo: Repo, body: any) {
+  const old = await helpdeskCfg(repo);
+  const sla = { ...old.sla };
+  for (const p of HD_PRIOS) {
+    const n = Number(body?.sla?.[p] ?? sla[p]);
+    if (!Number.isInteger(n) || n < 1 || n > 720) throw bad('sla_' + p, 'Whole hours, 1 to 720');
+    sla[p] = n;
+  }
+  const [staff, branches] = await Promise.all([repo.many<any>('staff'), repo.many<any>('branch')]);
+  const teams = { ...old.teams };
+  for (const t of HD_TEAMS)
+    if (Array.isArray(body?.teams?.[t])) teams[t] = staff.map((s) => s.id).filter((id) => body.teams[t].includes(id));
+  const areas = { ...old.areas };
+  for (const b of branches)
+    if (Array.isArray(body?.areas?.[b.id])) {
+      const list = [...new Set<string>(body.areas[b.id].map((a: unknown) => line(a, 60)).filter(Boolean))];
+      if (list.length > 40) throw bad('areas_' + b.id, 'At most 40 areas per branch');
+      areas[b.id] = list;
+    }
+  const summary = `SLA ${HD_PRIOS.map((p) => `${p} ${sla[p]} h`).join(', ')} · members: ${HD_TEAMS.map((t) => `${t} ${teams[t].length}`).join(', ')}`;
+  await repo.db.batch([
+    repo.putSettingStmt('helpdesk', { sla, areas, teams }),
+    await auditStmt(repo, 'Helpdesk settings changed', 'Helpdesk', summary),
+  ]);
+  return helpdeskCfg(repo);
+}
+
+// ---------------------------------------------------------------- reminders (every 5 minutes, src/jobs.ts)
+/** 75% of the target: the assignee. Target missed: the team. Twice the target: Management. Each once per ticket. */
+export async function remindTickets(repo: Repo, now = Date.now()) {
+  const cfg = await helpdeskCfg(repo);
+  const rows = await repo.db
+    .prepare(
+      `SELECT data, version FROM docs WHERE type='ticket' AND status IN (${inList(HD_OPEN)}) AND status<>'On hold'`,
+    )
+    .bind(...HD_OPEN)
+    .all<{ data: string; version: number }>();
+  let sent = 0;
+  for (const r of rows.results || []) {
+    const t = JSON.parse(r.data),
+      target = cfg.sla[t.prio as Prio] * H,
+      used = 1 - (dueAt(cfg, t, now) - now) / target;
+    const stage = used >= 2 ? 3 : used >= 1 ? 2 : used >= 0.75 ? 1 : 0;
+    if (stage <= (t.warned || 0)) continue;
+    t.warned = stage;
+    if (!(await save(repo, t, r.version))) continue; // being edited right now: next run
+    const team = await teamOrAdmins(repo, cfg, t);
+    if (stage === 1)
+      await tell(repo, t.asg ? [t.asg] : team, t, `Helpdesk ticket close to its deadline: ${label(t)}`, 'warn');
+    else if (stage === 2) await tell(repo, [t.asg, ...team], t, `Helpdesk ticket overdue: ${label(t)}`, 'crit');
+    else
+      await tell(
+        repo,
+        await staffWith(repo, 'Management'),
+        t,
+        `Helpdesk ticket at twice its target time: ${label(t)}`,
+        'crit',
+      );
+    sent++;
+  }
+  return sent;
+}

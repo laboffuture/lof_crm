@@ -92,7 +92,7 @@ const visItem = (it) => {
       can('configuration', 'V') ||
       (can('leads', 'V') && ['Admissions Head', 'Centre Administrator', 'Management'].includes(me().role))
     );
-  if (it[4] === 'C') return can(r, 'C');
+  if (typeof it[4] === 'string') return can(r, it[4]);
   return can(r, 'V');
 };
 const itParams = (it) => {

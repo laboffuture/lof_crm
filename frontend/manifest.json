@@ -78,6 +78,7 @@
     "api/live/activity-feedback.js",
     "api/live/opp-comms.js",
     "api/live/item-sell.js",
+    "api/live/helpdesk.js",
     "api/start.js"
   ]
 }

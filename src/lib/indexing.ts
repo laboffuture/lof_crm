@@ -69,6 +69,7 @@ export function indexFor(type: string, d: any, branchOf?: (type: string, id: str
     case 'audit': c.ref1 = d.ref || null; c.at = d.at; break;
     case 'item': c.status = d.active ? 'Active' : 'Inactive'; c.ref1 = d.sku; break;
     case 'sale': c.branch = d.branch; c.status = d.status; c.owner = d.by; c.ref1 = d.cust?.stu || null; c.ref2 = d.key; c.at = d.at; break;
+    case 'ticket': c.branch = d.branch; c.status = d.status; c.owner = d.by; c.ref1 = d.asg || null; c.ref2 = d.key; c.at = d.at; break;
   }
   return c;
 }
@@ -91,6 +92,7 @@ export const ID_FORMAT: Record<string, (n: number) => string> = {
   audit: (n) => 'AU' + n,
   plink: (n) => 'PL-26-' + String(n).padStart(5, '0'),
   item: (n) => 'IT-' + String(n).padStart(3, '0'),
+  ticket: (n) => 'LOF-T-' + (1000 + n),
 };
 /** Sequences that must stay gapless/human-readable are claimed one at a time; the rest in blocks. */
 export const EXACT_SEQS = ['lead', 'opp', 'enr', 'pay', 'student', 'ap', 'rf', 'pd'];

@@ -1501,9 +1501,9 @@ api.get('/targets', async (c) => {
 api.get('/notifications', async (c) => {
   const u = c.get('user');
   const r = await c.env.DB.prepare(
-    `SELECT data FROM docs WHERE type='notification' AND (branch IS NULL OR branch IN (${inList(u.scope)})) ORDER BY at DESC LIMIT 100`,
+    `SELECT data FROM docs WHERE type='notification' AND (branch IS NULL OR branch IN (${inList(u.scope)})) AND (json_type(data,'$.to') IS NULL OR EXISTS (SELECT 1 FROM json_each(docs.data,'$.to') WHERE value=?)) ORDER BY at DESC LIMIT 100`,
   )
-    .bind(...u.scope)
+    .bind(...u.scope, u.id)
     .all<any>();
   const items = (r.results || [])
     .map((x: any) => JSON.parse(x.data))
@@ -1519,7 +1519,7 @@ api.post('/notifications/read', async (c) => {
   for (const id of (Array.isArray(ids) ? ids : []).slice(0, 200)) {
     if (typeof id !== 'string') continue;
     const n = await repo.get<any>('notification', id);
-    if (n && !n.read && (!n.branch || sc.includes(n.branch))) {
+    if (n && !n.read && (!n.branch || sc.includes(n.branch)) && (!n.to || n.to.includes(c.get('user').id))) {
       n.read = true;
       await repo.put('notification', n);
     }

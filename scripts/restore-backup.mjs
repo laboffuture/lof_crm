@@ -17,8 +17,8 @@ if (!file) { console.error('Usage: node scripts/restore-backup.mjs <backup.json>
 const b = JSON.parse(readFileSync(file, 'utf8'));
 if (b.format !== 'lof-crm-backup/1') { console.error('Not a LOF CRM backup (format lof-crm-backup/1 expected)'); process.exit(1); }
 
-const BUSINESS = ['lead', 'opp', 'approval', 'student', 'enrollment', 'payment', 'moodle_sync', 'refund', 'task', 'call', 'comm', 'item', 'sale'];
-const ORDER = ['branch', 'program', 'fee', 'discount', 'staff', 'lead', 'opp', 'approval', 'student', 'enrollment', 'payment', 'moodle_sync', 'refund', 'task', 'call', 'comm', 'item', 'sale', 'notification', 'audit'];
+const BUSINESS = ['lead', 'opp', 'approval', 'student', 'enrollment', 'payment', 'moodle_sync', 'refund', 'task', 'call', 'comm', 'item', 'sale', 'ticket'];
+const ORDER = ['branch', 'program', 'fee', 'discount', 'staff', 'lead', 'opp', 'approval', 'student', 'enrollment', 'payment', 'moodle_sync', 'refund', 'task', 'call', 'comm', 'item', 'sale', 'ticket', 'notification', 'audit'];
 const q = (v) => (v == null ? 'NULL' : "'" + String(v).replace(/'/g, "''") + "'");
 const branchIndex = {};
 for (const d of b.docs) if (d.type === 'lead' || d.type === 'enrollment') branchIndex[d.type + ':' + d.id] = d.data.branch;
@@ -40,7 +40,7 @@ for (const d of docs) {
   if (Buffer.byteLength(stmt) > 90_000) { big++; console.error(`warning: ${d.type} ${d.id} is ${Math.round(Buffer.byteLength(stmt) / 1024)} KB – D1 rejects statements over 100 KB`); }
   out.push(stmt);
 }
-for (const s of b.settings) if (SETTINGS_KEYS.includes(s.key) || s.key === 'rr_last') out.push(`INSERT OR REPLACE INTO settings (key,data,updated_by) VALUES (${q(s.key)},${q(JSON.stringify(s.data))},'restore');`);
+for (const s of b.settings) if (SETTINGS_KEYS.includes(s.key) || ['rr_last', 'helpdesk'].includes(s.key)) out.push(`INSERT OR REPLACE INTO settings (key,data,updated_by) VALUES (${q(s.key)},${q(JSON.stringify(s.data))},'restore');`);
 // Never move a counter backwards: a restored number must not be issued again
 for (const s of b.sequences) {
   const v = Math.floor(Number(s.value));

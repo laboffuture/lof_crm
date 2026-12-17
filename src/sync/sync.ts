@@ -58,6 +58,7 @@ const CONFIG_COLLS = ['branches', 'programs', 'fees', 'discounts', 'staff'];
 const BRANCH_USE_LABEL: Record<string, string> = {
   lead: 'leads', opp: 'opportunities', student: 'students', enrollment: 'enrolments', payment: 'payments', refund: 'refunds', fee: 'fee entries',
   staff: 'staff', task: 'follow-ups', call: 'calls', comm: 'messages', approval: 'approvals', moodle_sync: 'LMS calls', notification: 'notifications', audit: 'audit entries',
+  sale: 'item sales', ticket: 'helpdesk tickets',
 };
 const NOTIF_TYPES = ['sla', 'none', 'disc', 'moodle', 'new', 'fu', 'transfer', 'pay', 'enr', 'mail', 'assign', 'call', 'erp'];
 const NOTIF_PAGES = ['refunds', 'reports', 'payCollect', 'lead', 'leads', 'tasks', 'approvals', 'approvalHistory', 'integration', 'payRecords', 'student', 'opps', 'enrollments', 'dashboard', 'notifications'];
@@ -232,6 +233,8 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
         const enr = await env.DB.prepare("SELECT COUNT(*) n FROM docs WHERE type='enrollment' AND json_extract(data,'$.cslr')=?").bind(c.id).first<{ n: number }>();
         if (enr?.n) where.push(`${enr.n} enrolments`);
         const admin = branches.filter((b) => b.admin === c.id).map((b) => b.name);
+        const tickets = await env.DB.prepare("SELECT COUNT(*) n FROM docs WHERE type='ticket' AND (owner=? OR ref1=?)").bind(c.id, c.id).first<{ n: number }>();
+        if (tickets?.n) where.push(`${tickets.n} helpdesk tickets`);
         if (admin.length) where.push(`administrator of ${admin.join(', ')}`);
         if (where.length) { reject(c, `${o.name} has ${where.join(', ')} – archive the user instead`); continue; }
         staffGone.push(c.id);
@@ -806,7 +809,7 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
       // ---------------------------------------------------------------- notifications & audit
       case 'notifs': {
         if (o) {
-          if (!subset(keys, ['read']) || (o.branch && !inScope(o.branch))) { reject(c, 'Notifications are read-only'); break; }
+          if (!subset(keys, ['read']) || (o.branch && !inScope(o.branch)) || (o.to && !o.to.includes(user.id))) { reject(c, 'Notifications are read-only'); break; }
           writes.push({ type, doc: { ...o, read: !!d.read }, coll: c.coll });
           break;
         }

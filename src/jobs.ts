@@ -3,6 +3,7 @@ import { Repo, nowIso } from './lib/db';
 import type { Env, Job } from './types';
 import { processSync, sendComm, sendStudentMail, pushPaymentToErp, calendarForTask, settleLink } from './domain/workflows';
 import { addAudit, addEv, notify, money, recalcEnrollment, needsFirstCall } from './domain/core';
+import { remindTickets } from './domain/helpdesk';
 import { instStatus } from './domain/terms';
 import { modeFor } from './integrations/base';
 import { telrCheck } from './integrations/payments';
@@ -166,6 +167,8 @@ export async function cron(env: Env, waitUntil: (p: Promise<unknown>) => void) {
       if (!r.sandbox) jobs.push(...r.jobs, ...(r.paymentId ? [{ kind: 'erp_payment' as const, id: r.paymentId }] : []));
     } catch (e) { console.error('easebuzz reconcile', link.provider_ref, e instanceof Error ? e.message : 'Confirmation failed'); }
   }
+
+  try { await remindTickets(repo, now); } catch (e) { console.error('helpdesk reminders failed', e); }
 
   // Data retention: integration logs 30 days, webhook ids 90 days, sessions and rate counters when expired
   const d = (days: number) => new Date(now - days * 864e5).toISOString();
