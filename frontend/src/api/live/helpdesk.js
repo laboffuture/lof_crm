@@ -1,4 +1,4 @@
-/* Helpdesk: staff tickets, the report over them (also a tab on the Dashboard) and the helpdesk settings. */
+/* Helpdesk: staff tickets, the report over them and the helpdesk settings. */
 // Which tickets arrive here is decided by the server (/api/v1/helpdesk): Management and System Administrator all, branch
 // roles their branches, a counsellor the own ones. The report is worked out from exactly those tickets. They live in HD
 // and are not part of the records that are synchronised in the background.
@@ -15,17 +15,15 @@ RES_LABEL.helpdesk = 'Helpdesk (E: handle tickets · D: settings)';
   const at = GROUPS.findIndex((g) => g.id === 'rep');
   GROUPS.splice(at, 0, { id: 'hd', label: 'Helpdesk', icon: 'ticket', tabs });
   NAV.splice(at, 0, ['Helpdesk', tabs]);
-  GROUPS.find((g) => g.id === 'dash').tabs.push(['dashHelpdesk', 'Helpdesk', 'ticket', 'helpdesk']);
 })();
 Object.assign(ACCESS, {
   hdReport: ['helpdesk', 'V'],
-  dashHelpdesk: ['helpdesk', 'V'],
   hdTickets: ['helpdesk', 'V'],
   hdRaise: ['helpdesk', 'C'],
   hdSettings: ['helpdesk', 'D'],
 });
 
-const HD_PAGES = ['hdReport', 'dashHelpdesk', 'hdTickets', 'hdRaise', 'hdSettings'];
+const HD_PAGES = ['hdReport', 'hdTickets', 'hdRaise', 'hdSettings'];
 const HD_FRESH_MS = 20_000;
 const HD_DAY = 864e5;
 const hdDraft = () => ({
@@ -398,7 +396,6 @@ function hdReportPage() {
   );
 }
 PAGES.hdReport = hdReportPage;
-PAGES.dashHelpdesk = hdReportPage;
 CHG.hdRep = (el) => {
   HD.rep[el.name] = el.value;
   render();

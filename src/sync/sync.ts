@@ -535,7 +535,7 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
           delete d.waMsgId; delete d.waProvider; delete d.mailId;
         } else {
           if (!(P('leads', 'E') || P('leads', 'C') || P('reassignment', 'E'))) {
-            const onlyDone = o && subset(keys, ['status', 'outcome', 'remarks']) && batchItems('calls').some((x) => !x.o && x.d.lead === d.lead);
+            const onlyDone = o && subset(keys, ['status', 'outcome', 'remarks', 'doneAt']) && batchItems('calls').some((x) => !x.o && x.d.lead === d.lead);
             if (!onlyDone) { reject(c, `${user.role} cannot manage follow-ups`); break; }
           }
           if (d.cslr && !isCounsellor(d.cslr)) d.cslr = lead.cslr;

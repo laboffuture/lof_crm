@@ -473,6 +473,37 @@ api.get('/tasks', async (c) => {
   }
   return c.json(await list(c, 'task', where, binds, 'at ASC'));
 });
+/** Call dashboard: management or the branch head reminds the counsellor of a call that has not been made. */
+const REMIND_ROLES = ['System Administrator', 'Management', 'Centre Administrator', 'Admissions Head'];
+const REMIND_EVERY_MIN = 10;
+api.post('/tasks/:id/remind', async (c) => {
+  need(c, 'leads', 'V');
+  const u = c.get('user'),
+    repo = c.get('repo');
+  if (!REMIND_ROLES.includes(u.role)) throw new HttpError(403, `${u.role} cannot send call reminders`);
+  const t = await repo.get<any>('task', c.req.param('id'));
+  const l = t && (await repo.get<any>('lead', t.lead));
+  if (!l || (l.test && u.role !== 'System Administrator')) throw new HttpError(404, 'Follow-up not found');
+  needScope(c, l.branch);
+  if (t.status !== 'Pending') throw new HttpError(409, 'This call is no longer open');
+  if (!t.cslr) throw new HttpError(409, 'Assign a counsellor first');
+  if (t.reminded && Date.now() - Date.parse(t.reminded.at) < REMIND_EVERY_MIN * 6e4)
+    throw new HttpError(409, `A reminder was sent less than ${REMIND_EVERY_MIN} minutes ago`);
+  const staff = await repo.get<any>('staff', t.cslr);
+  t.reminded = { at: nowIso(), by: u.id };
+  await repo.put('task', t);
+  addEv(l, 'sys', `Reminder sent to ${staff?.name || t.cslr} about the ${String(t.type).toLowerCase()}`, u.name);
+  await repo.put('lead', l);
+  await notify(repo, {
+    type: 'fu',
+    sev: 'warn',
+    text: `${u.name} reminds you: ${t.type} with ${l.parent} for ${l.student} is waiting`,
+    route: { page: 'lead', id: l.id },
+    branch: l.branch,
+    to: [t.cslr],
+  });
+  return c.json({ task: t, lead: l });
+});
 
 // ------------------------------------------------------------------ students, enrolments, payments
 api.get('/students', async (c) => {

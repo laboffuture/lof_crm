@@ -297,6 +297,8 @@ function logCall(l, d) {
   const id = 'CL-' + String(S.seq.call++).padStart(3, '0');
   const first = !l.fc && d.dir === 'Outgoing' && d.status === 'Completed';
   const at = nowIso();
+  // The planned call this one answers: the follow-up being completed, else the first open one of the lead
+  const t = d.task ? S.tasks.find((x) => x.id === d.task) : openTask(l);
   S.calls.unshift({
     id,
     lead: l.id,
@@ -312,15 +314,16 @@ function logCall(l, d) {
     first,
     by: me().id,
     sim: true,
+    ...(t ? { task: t.id } : {}),
   });
   if (first || (!l.fc && d.status === 'Completed')) {
     l.fc = at;
   }
   addEv(l, 'call', d.dir + ' call – ' + d.status + ' · ' + d.outcome + (d.notes ? ' · ' + d.notes : ''));
   if (l.stage === 'New Lead' && d.status === 'Completed') l.stage = 'Contacted';
-  const t = openTask(l);
-  if (t && (t.type === 'First call' || d.status === 'Completed')) {
+  if (t && (d.task || t.type === 'First call' || d.status === 'Completed')) {
     t.status = 'Done';
+    t.doneAt = at;
     t.outcome = d.outcome;
   }
   let closed = false;
