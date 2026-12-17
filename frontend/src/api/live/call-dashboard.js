@@ -7,7 +7,7 @@ ACCESS.dashCalls = ['*calls'];
 const CD_KEY = { Connected: 'c', 'Not reached': 'nr', Rescheduled: 'rs', Pending: 'pe', Overdue: 'ov' };
 const CD_HELP = {
   Connected: 'A call connected and the counsellor spoke to the family',
-  'Not reached': 'Attempts were made, none connected',
+  'Not reached': 'Completed with "No answer" or "Wrong number", or attempts were made and none connected',
   Rescheduled: 'Moved to a later time with a reason',
   Pending: 'Not attempted yet, the planned time is not long past',
   Overdue: `Not attempted on its day, more than ${CALL_GRACE_MIN} minutes after the planned time`,
@@ -302,7 +302,7 @@ const CD_CALL_COLS = (m) => [
   { h: 'Lead', f: (x) => cdWho(x.l), s: (x) => String(x.l.parent).toLowerCase() },
   { h: 'Counsellor', f: (x) => cdOwner(x.t.cslr, x.l.branch), s: (x) => staffName(x.t.cslr) },
   { h: 'Call type', f: (x) => esc(x.t.type), s: (x) => x.t.type },
-  { h: 'Status', f: (x) => cdChip(x.st), s: (x) => CALL_ST.indexOf(x.st) },
+  { h: 'Status', nf: 1, f: (x) => cdChip(x.st), s: (x) => CALL_ST.indexOf(x.st) },
   {
     h: 'Attempts',
     f: (x) => {
@@ -354,6 +354,12 @@ function cdListBody(m, f) {
     `<div class="tb cd-tb">${chips}<input type="search" id="cdq" data-input="cdQ" placeholder="Parent, child, lead ID or last 4 digits" value="${esc(f.q)}" aria-label="Search this list">${m.own ? '' : `<button class="btn sm" data-act="cdCsv">${ic('download')} Export</button>`}</div>` +
     table('cd', calls ? CD_CALL_COLS(m) : CD_LEAD_COLS(m), rows, {
       ps: 50,
+      q: 0,
+      nd: 1, // one day is chosen on the page
+      fx: [
+        { h: 'Branch', f: (x) => esc(cdBranch((x.l || x).branch)) },
+        { h: 'Programme', f: (x) => esc(PNAME((x.l || x).prog)) },
+      ],
       row: (x) => `tabindex="0" data-act="cdLead" data-id="${esc((x.l || x).id)}" data-task="${esc(x.t?.id || '')}"`,
       et: calls ? 'No calls here' : 'No leads here',
       ed: 'Nothing matches this selection.',
@@ -382,7 +388,7 @@ INP.cdQ = (el) => {
 ACT.cdCsv = () => {
   const f = CD.list,
     m = CD.m,
-    rows = cdListRows(m, f);
+    rows = tableShown('cd', cdListRows(m, f));
   // A leading = + - @ would be run as a formula by a spreadsheet
   const q = (v) =>
     '"' +
@@ -507,7 +513,9 @@ function cdCallCard(t, r, b) {
       (list.length
         ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Attempt</th><th>Result</th><th class="r">Duration</th><th>Recording</th></tr></thead><tbody>${rows}</tbody></table></div>`
         : `<p class="muted" style="margin:0">${['Connected', 'Not reached'].includes(r.st) ? 'Completed without a call record.' : 'No attempt yet.'}</p>`) +
-      (r.late.length ? '<p class="muted xs">Called after the planned day, so that day keeps a missed call.</p>' : '') +
+      (r.late.length && r.st === 'Overdue'
+        ? '<p class="muted xs">Called after the planned day, so that day keeps a missed call.</p>'
+        : '') +
       (t.outcome ? `<p style="margin-bottom:0"><b>Outcome:</b> ${esc(t.outcome)}</p>` : '') +
       (t.resched
         ? `<p style="margin-bottom:0"><b>Rescheduled</b> to ${cdWhen(t.resched.to, b)}: ${esc(t.resched.reason)}</p>`

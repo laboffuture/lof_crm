@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { hmacSha256Hex, signJwt, verifyJwt, hashPassword, verifyPassword, safeEqual } from '../../src/lib/crypto';
 import { calcFee, feeFor, templateParams, msgFrom } from '../../src/domain/core';
@@ -196,5 +197,54 @@ describe('clientIp', () => {
   it('behind a local reverse proxy, uses the address the proxy appended', () => {
     expect(clientIp(req({ 'cf-connecting-ip': '127.0.0.1', 'x-forwarded-for': '6.6.6.6, 203.0.113.9' }))).toBe('203.0.113.9');
     expect(clientIp(req({ 'cf-connecting-ip': '::1' }))).toBe('::1');
+  });
+});
+
+describe('filters above a list (frontend/src/ui/table-filter.js)', () => {
+  const read = (f: string) => readFileSync(new URL('../../frontend/src/' + f, import.meta.url), 'utf8');
+  const make = new Function(
+    'S',
+    'window',
+    `const document={addEventListener(){}},render=()=>{};
+     ${read('core/helpers.js').replace(/^(let NOW|let BASE)[\s\S]*?;$/gm, '$1 = 0;').replace(/let TODAY = .*;/, '')}
+     const ACT={},CHG={},INP={}; ${read('ui/table-filter.js')}
+     return { listFilter, tableShown, set: (t, k, value, type) => CHG.tf({ dataset: { t, k }, value, type }), tfState };`,
+  );
+  const cols = [
+    { h: 'Student', f: (r: any) => `<b>${r.name}</b><div class="xs">${r.id}</div>` },
+    { h: 'Branch', f: (r: any) => r.br },
+    { h: 'Paid on', f: (r: any) => r.at, s: (r: any) => r.at },
+  ];
+  const rows = ['Asha', 'Omar', 'Zoya', 'Adam', 'Riya', 'Noor'].map((name, i) => ({
+    id: 'S' + i,
+    name,
+    br: i % 2 ? 'Dubai' : 'Mumbai',
+    at: `2026-12-0${i + 1}T20:30:00.000Z`, // after midnight in Dubai: the next day
+  }));
+  const names = (x: any[]) => x.map((r) => r.name);
+
+  it('search, drop-down and date range work together; totals see the same rows', () => {
+    const S: any = { tbl: {}, route: {} };
+    const t = make(S, {});
+    const first = t.listFilter('x', cols, rows);
+    expect(first.rows).toHaveLength(6);
+    expect(first.bar).toMatch(/type="search"[\s\S]*Branch: all[\s\S]*Paid on[\s\S]*type="date"/);
+    t.set('x', 'pick:Branch', 'Dubai');
+    expect(names(t.listFilter('x', cols, rows).rows)).toEqual(['Omar', 'Adam', 'Noor']);
+    t.set('x', 'from', '2026-12-05', 'date');
+    t.set('x', 'to', '2026-12-05', 'date');
+    expect(names(t.listFilter('x', cols, rows).rows)).toEqual(['Adam']);
+    expect(names(t.tableShown('x', rows))).toEqual(['Adam']);
+    t.set('x', 'from', '0002-12-05', 'date'); // year half typed: ignored
+    expect(t.tfState('x').from).toBe('2026-12-05');
+    t.tfState('x').q = 'adam s3';
+    expect(names(t.tableShown('x', rows))).toEqual(['Adam']);
+    S.route.id = 'another record';
+    expect(t.listFilter('x', cols, rows).rows).toHaveLength(6);
+  });
+
+  it('a short list has no filters', () => {
+    const t = make({ tbl: {}, route: {} }, {});
+    expect(t.listFilter('x', cols, rows.slice(0, 4)).bar).toBe('');
   });
 });

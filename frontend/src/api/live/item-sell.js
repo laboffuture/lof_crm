@@ -45,7 +45,7 @@ const newSell = (user) => ({
   cat: '',
   busy: false,
   sale: emptySale(),
-  inv: { q: '', branch: '', data: null, at: 0, ask: 0, loading: false, error: '' },
+  inv: { q: '', branch: '', from: '', to: '', data: null, at: 0, ask: 0, loading: false, error: '' },
   stockQ: '',
 });
 let SELL = newSell('');
@@ -83,7 +83,7 @@ function sellLoadInvoices(force) {
   if (!force && (v.loading || Date.now() - v.at < SELL_FRESH_MS)) return;
   const ask = ++v.ask;
   v.loading = true;
-  req('GET', '/sell/sales?branch=' + encodeURIComponent(v.branch) + '&q=' + encodeURIComponent(v.q))
+  req('GET', '/sell/sales?' + new URLSearchParams({ branch: v.branch, q: v.q, from: v.from, to: v.to }))
     .then((d) => {
       if (ask === v.ask) Object.assign(v, { data: d, error: '' });
     })
@@ -426,7 +426,7 @@ PAGES.sellInvoices = () => {
   sellLoadInvoices();
   const v = SELL.inv,
     d = v.data;
-  const act = `${sellBranchPick('sellInvBranch', v.branch, true)}<input class="fi" type="search" id="sellinvq" data-input="sellInvQ" placeholder="Search invoice, customer, phone" value="${esc(v.q)}" style="min-width:230px" aria-label="Search invoices">${can('item_sales', 'C') ? `<button class="btn primary" data-act="go" data-page="itemSell">${ic('plus')} New sale</button>` : ''}`;
+  const act = `${sellBranchPick('sellInvBranch', v.branch, true)}<input class="fi" type="search" id="sellinvq" data-input="sellInvQ" placeholder="Search invoice, customer, phone" value="${esc(v.q)}" style="min-width:230px" aria-label="Search invoices">${['from', 'to'].map((k) => `<label class="row sm muted">${k === 'from' ? 'From' : 'To'} <input class="fi" type="date" id="sellinv_${k}" name="${k}" value="${v[k]}" data-change="sellInvDay"></label>`).join('')}${can('item_sales', 'C') ? `<button class="btn primary" data-act="go" data-page="itemSell">${ic('plus')} New sale</button>` : ''}`;
   const head = ph('Item Sell – Invoices', 'GST invoices issued for item sales', act);
   if (!d) return head + card('', v.error ? emptyBox('Could not load the invoices', v.error) : emptyBox('Loading…', ''));
   const sum = (l, x) => `<div class="it"><small>${l}</small><b class="num">${x}</b></div>`;
@@ -461,8 +461,9 @@ PAGES.sellInvoices = () => {
         d.sales,
         {
           ps: 12,
-          et: v.q ? 'No invoices match' : 'No invoices yet',
-          ed: v.q ? 'Try another search.' : 'Completed sales appear here.',
+          flt: 0, // filtered on the server
+          et: v.q || v.from || v.to ? 'No invoices match' : 'No invoices yet',
+          ed: v.q || v.from || v.to ? 'Try another search or date.' : 'Completed sales appear here.',
         },
       ) +
         (d.count > d.sales.length
@@ -481,6 +482,12 @@ INP.sellInvQ = (el) => {
     if (S.tbl.sinv) S.tbl.sinv.page = 1;
     sellLoadInvoices(true);
   }, 300);
+};
+CHG.sellInvDay = (el) => {
+  if (el.value && el.value < '2000') return; // the year is still being typed
+  SELL.inv[el.name] = el.value;
+  if (S.tbl.sinv) S.tbl.sinv.page = 1;
+  sellLoadInvoices(true);
 };
 CHG.sellInvBranch = (el) => {
   SELL.inv.branch = el.value;
@@ -536,7 +543,7 @@ PAGES.sellInventory = () => {
           },
         ],
         items,
-        { ps: 14, et: 'No items', ed: q ? 'No items match your search.' : 'Add the items this branch sells.' },
+        { ps: 14, q: 0, et: 'No items', ed: q ? 'No items match your search.' : 'Add the items this branch sells.' },
       ),
       { np: 1 },
     )

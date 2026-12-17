@@ -301,6 +301,7 @@ PAGES.testing = function () {
           },
           {
             h: 'Integration',
+            nf: 1,
             f: function (l) {
               return esc(INTEG_LABEL[l.integration] || l.integration);
             },

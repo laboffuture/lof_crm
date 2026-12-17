@@ -136,7 +136,7 @@ CFG.staff = () =>
         { h: '', f: (s) => `<button class="btn sm" data-act="mStaff" data-id="${s.id}">Edit</button>` },
       ],
       S.staff,
-      { ps: 10 },
+      { ps: 10, fx: [{ h: 'Branch', multi: 1, f: (s) => esc(staffBranchNames(s)) }] },
     ),
     { np: 1, act: `<button class="btn sm primary" data-act="mStaff">${ic('plus')} Add staff</button>` },
   );

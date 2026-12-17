@@ -45,6 +45,8 @@ function loadPL() {
     offset: (list.page - 1) * PL_PAGE_SIZE,
     status: S.plF || '',
     q: S.plQ || '',
+    from: S.plFrom || '',
+    to: S.plTo || '',
     sort: list.sort,
     direction: list.direction,
   });
@@ -115,6 +117,11 @@ function plStatus(x) {
     }[x.status] || [x.status, '']
   );
 }
+CHG.plDay = function (el) {
+  if (el.value && el.value < '2000') return; // the year is still being typed
+  S[el.name] = el.value;
+  changePL(1);
+};
 CHG.plF = function (el) {
   S.plF = el.value;
   changePL(1);
@@ -269,6 +276,24 @@ PAGES.payLinks = function () {
     '>Paid</option><option value="unpaid"' +
     (f === 'unpaid' ? ' selected' : '') +
     '>Not paid (expired / replaced)</option></select>' +
+    [
+      ['plFrom', 'Created from'],
+      ['plTo', 'to'],
+    ]
+      .map(function (d) {
+        return (
+          '<label class="row sm muted">' +
+          d[1] +
+          ' <input type="date" class="fi" id="' +
+          d[0] +
+          '" name="' +
+          d[0] +
+          '" value="' +
+          (S[d[0]] || '') +
+          '" data-change="plDay"></label>'
+        );
+      })
+      .join('') +
     '<button class="btn" data-act="plRefresh">' +
     ic('refresh') +
     ' Refresh</button>';
@@ -297,10 +322,11 @@ PAGES.payLinks = function () {
   const results = data
     ? table('plinks', cols, data.items, {
         all: true,
+        flt: 0, // filtered on the server
         hidePager: true,
         et: data.totals.links ? 'No links match' : 'No payment links yet',
         ed: data.totals.links
-          ? 'Change the search or status filter.'
+          ? 'Change the search, status or dates.'
           : 'Generated payment links appear here, including links that are still waiting to be sent.',
       }) + pager
     : PL.loading
@@ -316,9 +342,12 @@ PAGES.payLinks = function () {
 
 // Cancelled transactions: their own section; Payment Records lists only active payments
 ACT.payCancelCsv = function () {
-  var ps = S.pay.filter(function (p) {
-    return p.status === 'Cancelled' && inScope(p.branch);
-  });
+  var ps = tableShown(
+    'pcan',
+    S.pay.filter(function (p) {
+      return p.status === 'Cancelled' && inScope(p.branch);
+    }),
+  );
   openModal('csv', {
     name: 'cancelled-transactions',
     head: [
@@ -372,7 +401,8 @@ PAGES.payCancelled = function () {
     .sort(function (a, b) {
       return new Date(when(b)) - new Date(when(a));
     });
-  var tot = ps.reduce(function (a, p) {
+  var seen = tableShown('pcan', ps); // the totals follow the filters of the list
+  var tot = seen.reduce(function (a, p) {
     return a + toAED(p.amt, p.cur);
   }, 0);
   var cols = [
@@ -453,7 +483,7 @@ PAGES.payCancelled = function () {
       '<button class="btn" data-act="payCancelCsv">' + ic('download') + ' Export CSV</button>',
     ) +
     '<div class="sum"><div class="it"><small>Cancelled transactions</small><b>' +
-    ps.length +
+    seen.length +
     '</b></div><div class="it"><small>Amount cancelled (AED equivalent)</small><b>' +
     Math.round(tot).toLocaleString('en-US') +
     '</b></div><div class="it muted xs">Not counted in Total collected, reports, dashboards or the enrolment balance</div></div>' +
@@ -461,6 +491,14 @@ PAGES.payCancelled = function () {
       '',
       table('pcan', cols, ps, {
         ps: 15,
+        fx: [
+          {
+            h: 'Branch',
+            f: function (p) {
+              return esc(branchName(p.branch));
+            },
+          },
+        ],
         et: 'No cancelled transactions',
         ed: 'Use Cancel payment on Payments → Records when a payment was taken by mistake.',
       }),

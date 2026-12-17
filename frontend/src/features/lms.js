@@ -152,7 +152,7 @@ CFG.lms = () => {
           { h: 'Required', f: (r) => bdg(r[4], r[4] === 'Must' ? 'info' : '') },
         ],
         LMS_FIELDS.filter((r) => r[0] === sec),
-        { all: 1 },
+        { all: 1, flt: 0 },
       );
     body =
       card('Purchase call – sent once per paid order', tb('A'), { np: 1 }) +

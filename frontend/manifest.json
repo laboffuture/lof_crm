@@ -17,6 +17,7 @@
     "core/call-status.js",
     "core/derived.js",
     "ui/runtime.js",
+    "ui/table-filter.js",
     "ui/kit.js",
     "domain/business-rules.js",
     "ui/shell.js",

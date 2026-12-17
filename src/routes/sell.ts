@@ -64,7 +64,7 @@ sell.get('/sales', async (c) => {
   const own = c.get('user').scope,
     pick = c.req.query('branch'); // a closed branch keeps its invoices
   if (pick && !own.includes(pick)) throw new HttpError(403, 'Outside your branch access');
-  return c.json(await listSales(repo, pick ? [pick] : own, c.req.query('q') || ''));
+  return c.json(await listSales(repo, pick ? [pick] : own, c.req.query('q') || '', { from: c.req.query('from'), to: c.req.query('to') }));
 });
 
 sell.get('/sales/:id/invoice.pdf', async (c) => {

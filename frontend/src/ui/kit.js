@@ -6,7 +6,8 @@ function ph(title, sub, actions) {
 function table(id, cols, rows, o) {
   o = o || {};
   const T = S.tbl[id] || (S.tbl[id] = { page: 1, sort: null, dir: 1 });
-  let data = rows.slice();
+  const flt = listFilter(id, cols, rows, o);
+  let data = flt.rows.slice();
   if (T.sort != null && cols[T.sort] && cols[T.sort].s) {
     const c = cols[T.sort];
     data.sort((a, b) => {
@@ -31,7 +32,10 @@ function table(id, cols, rows, o) {
         `<tr${o.row ? ` class="cl" ${o.row(r)}` : ''}>${cols.map((c) => `<td class="${c.r ? 'r num' : ''} ${c.cls || ''}">${c.f(r)}</td>`).join('')}</tr>`,
     )
     .join('');
-  return `<div class="tbl-wrap"><table class="tbl"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${data.length ? '' : `<div class="empty"><b>${esc(o.et || 'Nothing to show')}</b>${esc(o.ed || 'No records match the current view.')}</div>`}${o.hidePager ? '' : o.all || data.length <= ps ? `<div class="pager"><span>${data.length} record${data.length === 1 ? '' : 's'}</span></div>` : `<div class="pager"><span>${(T.page - 1) * ps + 1}–${Math.min(T.page * ps, data.length)} of ${data.length}</span><span class="row"><button class="btn sm" data-act="tpage" data-t="${id}" data-p="${T.page - 1}"${T.page <= 1 ? ' disabled' : ''}>Previous</button><span>Page ${T.page} / ${pages}</span><button class="btn sm" data-act="tpage" data-t="${id}" data-p="${T.page + 1}"${T.page >= pages ? ' disabled' : ''}>Next</button></span></div>`}`;
+  const none = rows.length
+    ? ['No records match the filters', 'Change or clear a filter to see more.']
+    : [o.et || 'Nothing to show', o.ed || 'No records match the current view.'];
+  return `${flt.bar}<div class="tbl-wrap"><table class="tbl"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${data.length ? '' : `<div class="empty"><b>${esc(none[0])}</b>${esc(none[1])}</div>`}${o.hidePager ? '' : o.all || data.length <= ps ? `<div class="pager"><span>${data.length} record${data.length === 1 ? '' : 's'}</span></div>` : `<div class="pager"><span>${(T.page - 1) * ps + 1}–${Math.min(T.page * ps, data.length)} of ${data.length}</span><span class="row"><button class="btn sm" data-act="tpage" data-t="${id}" data-p="${T.page - 1}"${T.page <= 1 ? ' disabled' : ''}>Previous</button><span>Page ${T.page} / ${pages}</span><button class="btn sm" data-act="tpage" data-t="${id}" data-p="${T.page + 1}"${T.page >= pages ? ' disabled' : ''}>Next</button></span></div>`}`;
 }
 Object.assign(ACT, {
   tsort(d) {

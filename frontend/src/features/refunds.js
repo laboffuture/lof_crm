@@ -324,7 +324,7 @@ PAGES.refunds = () => {
               (r.sessions != null ? `<div class="muted xs">${r.days} days · ${r.sessions} sessions</div>` : ''),
           },
           { h: 'Reason', f: (r) => esc(r.reason) },
-          { h: 'Requested by', f: (r) => fDT(r.at) + ' · ' + esc(r.by) },
+          { h: 'Requested by', nf: 1, dh: 'Requested on', f: (r) => fDT(r.at) + ' · ' + esc(r.by) },
           {
             h: 'Status',
             f: (r) =>
@@ -334,12 +334,19 @@ PAGES.refunds = () => {
           { h: '', f: actFor },
         ],
         rf,
-        { all: 1, et: 'No refund requests' },
+        {
+          ps: 15,
+          fx: [
+            { h: 'Branch', f: (r) => esc(branchName(enrById(r.enr).branch)) },
+            { h: 'Programme', f: (r) => esc(PNAME(enrById(r.enr).prog)) },
+          ],
+          et: 'No refund requests',
+        },
       ),
       { np: 1 },
     ) +
     '<div style="height:14px"></div>' +
-    card('Withdrawn enrolments', table('wd', enrCols(0), es, { all: 1, et: 'None' }), { np: 1 })
+    card('Withdrawn enrolments', table('wd', enrCols(0), es, { ps: 15, et: 'None' }), { np: 1 })
   );
 };
 ACT.rejRefund = (d) => {

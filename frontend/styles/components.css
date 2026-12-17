@@ -1467,3 +1467,20 @@ html[data-theme='dark'] .step div.on {
   height: 100dvh;
   border-radius: 0;
 }
+/* Filters above a list */
+.tb.tf {
+  gap: 8px 10px;
+}
+.tf select {
+  max-width: 190px;
+}
+.tf-when {
+  flex-wrap: wrap;
+}
+@media (max-width: 600px) {
+  .tf input[type='search'],
+  .tf select {
+    flex: 1 1 45%;
+    max-width: none;
+  }
+}

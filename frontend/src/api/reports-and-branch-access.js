@@ -820,7 +820,8 @@ function setupReportExports() {
       id: id,
       name: reportName,
       cols: res.cols || [],
-      rows: res.rows || [],
+      // The report on screen is exported as filtered there; "all reports" always has every row
+      rows: forId ? res.rows || [] : tableShown('rep_' + id, res.rows || []),
       chart: res.chart || [],
       note: res.note || '',
       filters: filterSummary,

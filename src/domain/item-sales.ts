@@ -5,6 +5,7 @@ import { nowIso } from '../lib/db';
 import { HttpError, type User } from '../types';
 import { auditStmt, gstProblem, money, r2 } from './core';
 import { inList } from '../lib/auth';
+import { dateRange } from '../lib/date-range';
 
 /** GST on items: 18% for a counter sale in the branch's own state, split equally into CGST and SGST. */
 export const ITEM_GST_PCT = 18;
@@ -436,7 +437,7 @@ export async function createSale(repo: Repo, user: User, body: any) {
 
 export const SALES_MAX = 500;
 /** Invoices of the given branches, newest first, with totals over everything that matches. */
-export async function listSales(repo: Repo, branches: string[], q: string) {
+export async function listSales(repo: Repo, branches: string[], q: string, days: { from?: string; to?: string } = {}) {
   const term = txt(q, 80).toLowerCase();
   const keys = ['no', 'cust.name', 'cust.phone', 'cust.stu', 'method', 'ref'];
   const binds: unknown[] = [...branches];
@@ -445,6 +446,9 @@ export async function listSales(repo: Repo, branches: string[], q: string) {
     where += ` AND (${keys.map((k) => `instr(lower(coalesce(json_extract(data,'$.${k}'),'')),?)>0`).join(' OR ')})`;
     binds.push(...keys.map(() => term));
   }
+  const range = dateRange('at', days, 5.5); // invoices show India time
+  where += range.sql.map((x) => ' AND ' + x).join('');
+  binds.push(...range.binds);
   const [sales, sum] = await Promise.all([
     repo.many<any>('sale', where, binds, `at DESC, id DESC LIMIT ${SALES_MAX}`),
     repo.db

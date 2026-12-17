@@ -249,8 +249,8 @@ CFG.fees = () => {
           'cf',
           [
             { h: 'Fee', f: (f) => `<span class="mono">${f.id}</span>`, s: (f) => f.id },
-            { h: 'Programme', f: (f) => esc(PNAME(f.prog)), s: (f) => f.prog },
-            { h: 'Branch', f: (f) => esc(branchName(f.branch)), s: (f) => f.branch },
+            { h: 'Programme', nf: 1, f: (f) => esc(PNAME(f.prog)), s: (f) => f.prog },
+            { h: 'Branch', nf: 1, f: (f) => esc(branchName(f.branch)), s: (f) => f.branch },
             { h: 'Package', f: (f) => esc(f.pkg) },
             { h: 'Sessions', f: (f) => f.sessions, r: 1 },
             { h: 'Fee', f: (f) => money(f.amt, f.cur), r: 1 },

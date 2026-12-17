@@ -26,6 +26,7 @@ PAGES.students = () => {
             { h: 'Branch', f: (s) => esc(branchName(s.branch)) },
             {
               h: 'Current programme(s)',
+              multi: 1,
               f: (s) =>
                 esc(
                   studentEnrolments(s.id)
@@ -39,7 +40,13 @@ PAGES.students = () => {
             { h: 'LMS ID', f: (s) => s.moodle || '<span class="faint">—</span>' },
           ],
           ss,
-          { ps: 12, row: (s) => sgo(s.id), et: 'No students found' },
+          {
+            ps: 12,
+            q: 0,
+            fx: [{ h: 'Registered', f: (s) => dayFmt(s.reg) }],
+            row: (s) => sgo(s.id),
+            et: 'No students found',
+          },
         ),
       { np: 1 },
     )

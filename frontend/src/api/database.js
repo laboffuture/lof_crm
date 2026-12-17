@@ -5,6 +5,8 @@ var DBV = {
   name: 'leads',
   q: '',
   branch: '',
+  from: '',
+  to: '',
   test: false,
   offset: 0,
   page: null,
@@ -20,6 +22,10 @@ function dbQuery() {
     encodeURIComponent(DBV.q) +
     '&branch=' +
     encodeURIComponent(DBV.branch) +
+    '&from=' +
+    DBV.from +
+    '&to=' +
+    DBV.to +
     (DBV.test ? '&test=1' : '')
   );
 }
@@ -115,7 +121,7 @@ CFG.database = function () {
   if (DBV.error) body = '<div class="banner" style="background:var(--crit-bg,#fdecec)">' + esc(DBV.error) + '</div>';
   else if (!p) body = emptyBox('Loading…', '');
   else if (!p.rows.length)
-    body = emptyBox('No records', DBV.q || DBV.branch ? 'Clear the search or branch filter.' : 'This table is empty.');
+    body = emptyBox('No records', DBV.q || DBV.branch || DBV.from || DBV.to ? 'Clear the search, branch or dates.' : 'This table is empty.');
   else
     body =
       '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
@@ -178,6 +184,15 @@ CFG.database = function () {
     (ds.branch
       ? '<select name="branch" aria-label="Branch"><option value="">All branches</option>' + brs + '</select>'
       : '') +
+    (ds.date
+      ? '<span class="row"><span class="sm muted mono">' +
+        esc(ds.date) +
+        '</span><label class="row sm muted">From <input type="date" name="from" value="' +
+        DBV.from +
+        '"></label><label class="row sm muted">To <input type="date" name="to" value="' +
+        DBV.to +
+        '"></label></span>'
+      : '') +
     (ds.hasTest
       ? '<label class="chk sm"><input type="checkbox" name="test"' +
         (DBV.test ? ' checked' : '') +
@@ -206,6 +221,7 @@ ACT.dbPick = function (d) {
   DBV.offset = 0;
   DBV.q = '';
   DBV.branch = '';
+  DBV.from = DBV.to = '';
   DBV.page = null;
   dbLoad();
   render();
@@ -223,6 +239,8 @@ ACT.dbRefresh = function () {
 SUB.dbSearch = function (d) {
   DBV.q = d.q || '';
   DBV.branch = d.branch || '';
+  DBV.from = d.from || '';
+  DBV.to = d.to || '';
   DBV.test = !!d.test;
   DBV.offset = 0;
   dbLoad();

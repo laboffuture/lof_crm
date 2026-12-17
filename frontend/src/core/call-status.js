@@ -2,6 +2,8 @@
 const CALL_GRACE_MIN = 30; // a planned call counts as overdue this long after its time
 const CALL_ST = ['Connected', 'Not reached', 'Rescheduled', 'Pending', 'Overdue'];
 const isCallTask = (t) => /call/i.test(t.type || '') && !isNaN(Date.parse(t.due));
+/** Completed with "No answer" or "Wrong number": the outcome the counsellor chose decides, the family was not reached. */
+const isUnreached = (t) => t.status === 'Done' && /no answer|wrong number/i.test(t.outcome || '');
 /** Day and time in a branch's own time zone; `off` = minutes ahead of UTC. */
 const callDay = (at, off) => new Date(new Date(at).getTime() + off * 6e4).toISOString().slice(0, 10);
 const callTime = (at, off) => new Date(new Date(at).getTime() + off * 6e4).toISOString().slice(11, 16);
@@ -19,7 +21,9 @@ function callStatuses(tasks, tries, off, now) {
   for (const x of tries.slice().sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
     const at = Date.parse(x.at),
       day = callDay(at, off);
-    const same = tasks.filter((t) => callDay(t.due, off) === day);
+    // A call made after one was completed as not reached belongs to the next planned call
+    const over = (t) => isUnreached(t) && x.task !== t.id && Date.parse(t.doneAt) < at;
+    const same = tasks.filter((t) => callDay(t.due, off) === day && !over(t));
     // Calls logged before the link to the planned call was stored are matched by their outcome
     const closed = (t) =>
       t.status === 'Done' && (x.task ? x.task === t.id : !!x.outcome && x.outcome === t.outcome && !t.doneAt);
@@ -38,13 +42,13 @@ function callStatuses(tasks, tries, off, now) {
     const r = out.get(t.id),
       due = callDay(t.due, off);
     const onTime = (at) => !at || callDay(at, off) <= due;
-    if (r.tries.some((x) => x.ok)) r.st = 'Connected';
+    if (isUnreached(t)) r.st = 'Not reached';
+    else if (r.tries.some((x) => x.ok)) r.st = 'Connected';
     else if (t.status === 'Rescheduled' && onTime(t.resched?.at)) r.st = 'Rescheduled';
     else if (r.tries.length) r.st = 'Not reached';
     else if (t.status === 'Cancelled')
       r.st = ''; // cancelled before any attempt: not counted
-    else if (t.status === 'Done' && !r.late.length && onTime(t.doneAt))
-      r.st = /no answer|wrong number/i.test(t.outcome || '') ? 'Not reached' : 'Connected';
+    else if (t.status === 'Done' && !r.late.length && onTime(t.doneAt)) r.st = 'Connected';
     else r.st = due < today || Date.parse(t.due) + CALL_GRACE_MIN * 6e4 < now ? 'Overdue' : 'Pending';
   }
   return out;

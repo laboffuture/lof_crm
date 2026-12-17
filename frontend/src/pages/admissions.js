@@ -1,7 +1,18 @@
 /* Admission pipeline and decisions, enrolments and history. */
 /* ====== admissions ====== */
 PAGES.admPipeline = () => {
-  const os = visOpps().filter((o) => ['Admission Decision', 'Enrolled'].includes(o.stage));
+  const flt = listFilter(
+    'admBoard',
+    [
+      { h: 'Prospect', f: (o) => esc([o.student, o.parent, o.id].join(' ')) },
+      { h: 'Branch', f: (o) => esc(branchName(o.branch)) },
+      { h: 'Programme', f: (o) => esc(PNAME(o.prog)) },
+      { h: 'Counsellor', f: (o) => esc(staffName(o.cslr)) },
+      { h: 'Last change', f: (o) => fDT(o.hist?.[o.hist.length - 1]?.at) },
+    ],
+    visOpps().filter((o) => ['Admission Decision', 'Enrolled'].includes(o.stage)),
+  );
+  const os = flt.rows;
   const cols = [
     ['Awaiting decision', (o) => o.stage === 'Admission Decision' && !o.decision],
     ['Accepted – ready to enrol', (o) => o.stage === 'Admission Decision' && o.decision === 'Accepted'],
@@ -10,6 +21,7 @@ PAGES.admPipeline = () => {
   ];
   return (
     ph('Admission Pipeline', 'From admission decision to enrolment') +
+    (flt.bar ? `<div class="card" style="margin-bottom:12px">${flt.bar}</div>` : '') +
     `<div class="kb">${cols
       .map(
         (c) =>
@@ -54,7 +66,14 @@ PAGES.admDecisions = () => {
           },
         ],
         os,
-        { all: 1, et: 'No pending admission decisions' },
+        {
+          ps: 15,
+          fx: [
+            { h: 'Counsellor', f: (o) => esc(staffName(o.cslr)) },
+            { h: 'Last change', f: (o) => fDT(o.hist?.[o.hist.length - 1]?.at) },
+          ],
+          et: 'No pending admission decisions',
+        },
       ),
       { np: 1 },
     )

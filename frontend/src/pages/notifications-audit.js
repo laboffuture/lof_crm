@@ -1,10 +1,34 @@
 /* Notifications and audit log. */
 /* ====== integration monitor ====== */
 /* ====== notifications & audit ====== */
+const NT_TYPE = {
+  sla: 'First-call SLA',
+  fu: 'Follow-up',
+  new: 'New lead',
+  assign: 'Assignment',
+  call: 'Call',
+  disc: 'Discount',
+  transfer: 'Branch transfer',
+  pay: 'Payment',
+  enr: 'Enrolment',
+  mail: 'E-mail',
+  moodle: 'LMS',
+  erp: 'ERPNext',
+  helpdesk: 'Helpdesk',
+};
 PAGES.notifications = () => {
   const all = visNotifs(),
     f = S.ntFilter,
-    ls = all.filter((n) => f === 'all' || !n.read);
+    flt = listFilter(
+      'notif',
+      [
+        { h: 'Notification', f: (n) => esc(n.text) },
+        { h: 'Received', f: (n) => fDT(n.at) },
+        { h: 'Type', f: (n) => NT_TYPE[n.type] || 'Other' },
+      ],
+      all.filter((n) => f === 'all' || !n.read),
+    ),
+    ls = flt.rows;
   return (
     ph(
       'Notifications',
@@ -13,14 +37,17 @@ PAGES.notifications = () => {
     ) +
     card(
       '',
-      ls.length
+      flt.bar +
+        (ls.length
         ? ls
             .map(
               (n) =>
                 `<div class="nt ${n.read ? '' : 'un'}" tabindex="0" data-act="ntOpen" data-id="${n.id}"><span class="sv ${n.sev === 'info' ? '' : n.sev}"></span><div style="flex:1;min-width:0"><div>${esc(n.text)}</div><div class="muted xs">${fDT(n.at)} · ${rel(n.at)}${n.read ? '' : ' · ' + bdg('Unread', 'info')}</div></div><span class="muted xs">Open ›</span></div>`,
             )
             .join('')
-        : emptyBox('No notifications', 'You are all caught up.'),
+        : flt.bar
+          ? emptyBox('No notifications match the filters', 'Change or clear a filter to see more.')
+          : emptyBox('No notifications', 'You are all caught up.')),
       { np: 1 },
     ) +
     (can('configuration', 'V')
@@ -68,7 +95,7 @@ function auditTable() {
         { h: 'Detail', f: (a) => esc(a.det) },
       ],
       rows,
-      { ps: 12 },
+      { ps: 12, q: 0 },
     )
   );
 }

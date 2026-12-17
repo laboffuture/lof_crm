@@ -560,7 +560,7 @@ PAGES.reports = (rt) => {
         ],
         'Date range',
       )}${sb.length > 1 ? sel('branch', sb, 'All branches') : ''}${sel('prog', optProgs(), 'All programmes')}${sel('cslr', optCslr(), 'All counsellors')}${sel('src', SRC_LIST, 'All sources')}${sel('status', ['Open', 'Converted', 'Lost', 'Closed'], 'All lead statuses')}<button class="btn sm ghost" data-act="repClear">Clear</button></div><p class="muted xs" style="margin:8px 0 0">Filters apply where relevant to the report. ${esc(res.note || '')}</p>`,
-    )}<div style="height:14px"></div>${res.chart && res.chart.length ? card('Chart', bars(res.chart, { fmt: (v) => (/%/.test(def[1]) || ['r2', 'r5', 'r11', 'r21'].includes(id) ? v + '%' : v) })) : ''}${res.chart && res.chart.length ? '<div style="height:14px"></div>' : ''}${card(def[1], res.rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr>${res.cols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${res.rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div><div class="pager"><span>${res.rows.length} row${res.rows.length === 1 ? '' : 's'}</span></div>` : emptyBox('No data for these filters', 'Widen the date range or clear filters.'), { np: 1 })}</div></div>`
+    )}<div style="height:14px"></div>${res.chart && res.chart.length ? card('Chart', bars(res.chart, { fmt: (v) => (/%/.test(def[1]) || ['r2', 'r5', 'r11', 'r21'].includes(id) ? v + '%' : v) })) : ''}${res.chart && res.chart.length ? '<div style="height:14px"></div>' : ''}${card(def[1], res.rows.length ? table('rep_' + id, res.cols.map((c, i) => ({ h: esc(c), f: (r) => esc(r[i]) })), res.rows, { ps: 50 }) : emptyBox('No data for these filters', 'Widen the date range or clear filters.'), { np: 1 })}</div></div>`
   );
 };
 CHG.repF = (el) => {
@@ -576,5 +576,5 @@ ACT.repCsv = () => {
   const def = RDEF.find((r) => r[0] === S.rep.id),
     res = REP[S.rep.id]();
   addAudit('Report exported (CSV)', def[0], def[1]);
-  openModal('csv', { name: def[1].toLowerCase().replace(/[^a-z]+/g, '-'), head: res.cols, rows: res.rows });
+  openModal('csv', { name: def[1].toLowerCase().replace(/[^a-z]+/g, '-'), head: res.cols, rows: tableShown('rep_' + S.rep.id, res.rows) });
 };

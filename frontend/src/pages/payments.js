@@ -75,6 +75,22 @@ PAGES.payCollect = () => {
     )
     .map(paymentEnrolment)
     .filter((e) => e.total - e.paid > 0.005);
+  const flt = listFilter(
+    'due',
+    [
+      {
+        h: 'Student',
+        f: (e) => {
+          const s = stuById(e.stu);
+          return esc([s.first, s.last, s.id, e.id, ...s.parents.map((p) => p.name + ' ' + p.mobile)].join(' '));
+        },
+      },
+      { h: 'Branch', f: (e) => esc(branchName(e.branch)) },
+      { h: 'Programme', f: (e) => esc(PNAME(e.prog)) },
+      { h: 'Enrolled', f: (e) => fD(e.date) },
+    ],
+    es,
+  );
   const pick = es.find((e) => e.id === S.payPick);
   const selected = S.payPick && enrById(S.payPick);
   const completed = selected && !pick && inScope(selected.branch) && paymentEnrolment(selected).payStatus === 'Paid';
@@ -141,12 +157,12 @@ PAGES.payCollect = () => {
     `<div class="grid" style="grid-template-columns:minmax(260px,1fr) minmax(0,1.6fr)">${card(
       'Outstanding balances',
       es.length
-        ? `<div class="list" style="margin:-14px">${es
+        ? `${flt.bar ? `<div style="margin:-14px -14px 14px">${flt.bar}</div>` : ''}<div class="list" style="margin:-14px">${flt.rows
             .map((e) => {
               const s = stuById(e.stu);
               return `<div class="cl" style="cursor:pointer;${pick && pick.id === e.id ? 'background:var(--accent-soft)' : ''}" data-act="payPick" data-id="${e.id}"><span><b>${esc(s.first + ' ' + s.last)}</b><br><span class="muted xs">${esc(PNAME(e.prog))} · ${esc(branchName(e.branch))}</span></span><span class="num">${money(e.total - e.paid, e.cur)}</span></div>`;
             })
-            .join('')}</div>`
+            .join('') || '<div class="empty">No balances match the filters.</div>'}</div>`
         : emptyBox('All fees collected', 'No outstanding balances in your branches.'),
     )}${card('Collect payment', right)}</div>` +
     (hist ? '<div style="height:14px"></div>' + hist : '')
@@ -234,14 +250,15 @@ PAGES.payRecords = () => {
       .sort((a, b) => new Date(b.at) - new Date(a.at)),
     f = S.payF || '';
   const x = ps.filter((p) => !f || p.method === f);
-  const tot = x.filter((p) => p.status !== 'Cancelled').reduce((a, p) => a + toAED(p.amt, p.cur), 0);
+  const seen = tableShown('pay', x); // the totals follow the filters of the list
+  const tot = seen.filter((p) => p.status !== 'Cancelled').reduce((a, p) => a + toAED(p.amt, p.cur), 0);
   return (
     ph(
       'Payment Records',
       'All recorded payments',
       `<select data-change="payF" aria-label="Method"><option value="">All methods</option>${S.cfg.pm.map((m) => `<option${f === m ? ' selected' : ''}>${m}</option>`).join('')}</select><button class="btn" data-act="payCsv">Export CSV</button>`,
     ) +
-    `<div class="sum"><div class="it"><small>Records</small><b>${x.length}</b></div><div class="it"><small>Total collected (AED equivalent)</small><b>${Math.round(tot).toLocaleString('en-US')}</b></div><div class="it muted xs">INR converted at ${S.fx.INR} (rate pending business confirmation)</div></div>` +
+    `<div class="sum"><div class="it"><small>Records</small><b>${seen.length}</b></div><div class="it"><small>Total collected (AED equivalent)</small><b>${Math.round(tot).toLocaleString('en-US')}</b></div><div class="it muted xs">INR converted at ${S.fx.INR} (rate pending business confirmation)</div></div>` +
     card(
       '',
       table(
@@ -260,7 +277,7 @@ PAGES.payRecords = () => {
           { h: 'Enrolment', f: (p) => p.enr },
           { h: 'Programme', f: (p) => esc(PNAME(enrById(p.enr).prog)) },
           { h: 'Amount', f: (p) => money(p.amt, p.cur), r: 1, s: (p) => toAED(p.amt, p.cur) },
-          { h: 'Method', f: paymentMethodLabel },
+          { h: 'Method', nf: 1, f: paymentMethodLabel },
           { h: 'Reference', f: (p) => esc(p.ref) },
           { h: 'Receipt', f: (p) => `<a data-act="receipt" data-id="${p.id}" class="mono">${p.rc}</a>` },
           {
@@ -284,7 +301,10 @@ CHG.payF = (el) => {
   render();
 };
 ACT.payCsv = () => {
-  const ps = paymentRecordsForView().filter((p) => inScope(p.branch));
+  const ps = tableShown(
+    'pay',
+    paymentRecordsForView().filter((p) => inScope(p.branch) && (!S.payF || p.method === S.payF)),
+  );
   openModal('csv', {
     name: 'payment-records',
     head: [
@@ -340,7 +360,7 @@ PAGES.receipts = () => {
           { h: '', f: (p) => `<button class="btn sm" data-act="receipt" data-id="${p.id}">Preview</button>` },
         ],
         ps,
-        { ps: 12 },
+        { ps: 12, fx: [{ h: 'Branch', f: (p) => esc(branchName(p.branch)) }] },
       ),
       { np: 1 },
     )

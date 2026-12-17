@@ -62,6 +62,22 @@ describe('status of a planned call', () => {
     expect(st([task('a', due)], [{ at: at(16, '10:00'), ok: false, task: 'a' }])).toEqual({ a: 'Pending' });
   });
 
+  it('completed with "No answer" or "Wrong number" is not reached, whatever happens later', () => {
+    for (const outcome of ['No answer', 'Wrong number']) {
+      const a = task('a', at(16, '10:00'), { status: 'Done', outcome, doneAt: at(16, '10:05') });
+      const miss = { at: at(16, '10:05'), ok: false, task: 'a', outcome };
+      expect(st([a], [miss])).toEqual({ a: 'Not reached' });
+      // Reached later the same day: that call belongs to the follow-up it closed
+      const b = task('b', at(18, '10:00'), { status: 'Done', outcome: 'Interested', doneAt: at(16, '12:00') });
+      const r = callStatuses([a, b], [miss, { at: at(16, '12:00'), ok: true, task: 'b' }], DXB, NOW);
+      expect([r.get('a').st, r.get('a').tries.length]).toEqual(['Not reached', 1]);
+      expect([r.get('b').st, r.get('b').tries.length]).toEqual(['Connected', 1]);
+      // Completed a day after the planned day
+      const late = { ...a, doneAt: at(17, '10:05') };
+      expect(st([late], [{ ...miss, at: at(17, '10:05') }])).toEqual({ a: 'Not reached' });
+    }
+  });
+
   it('rescheduled on the day counts as rescheduled, rescheduled a day later stays overdue', () => {
     const t = (day: number) => task('a', at(15, '10:00'), { status: 'Rescheduled', resched: { at: at(day, '09:30') } });
     expect(st([t(15)])).toEqual({ a: 'Rescheduled' });

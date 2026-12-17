@@ -29,6 +29,7 @@ import {
   recalcEnrollment,
   callBlocked,
 } from '../domain/core';
+import { dateRange } from '../lib/date-range';
 import { instStatus, refundCalc, daysBetween, lmsEnrolPayload, lmsMissing, lmsParentDetails } from '../domain/terms';
 import {
   createPaymentLink,
@@ -1195,8 +1196,10 @@ api.get('/payments/link-list', async (c) => {
       WHERE h.link_id=links.id AND INSTR(LOWER(COALESCE(h.recipient,'') || char(10) ||
         COALESCE(json_extract(c.data,'$.paymentLinkTo'), h.sent_to,'') || char(10) || COALESCE(h.sent_by,'')), ?)>0))`);
   }
+  const days = dateRange('created_at', q);
+  filter.push(...days.sql);
   const where = filter.join(' AND ');
-  const filterBinds = search ? [search, search] : [];
+  const filterBinds = [...(search ? [search, search] : []), ...days.binds];
   const sortDirection = q.direction === 'asc' ? 'ASC' : 'DESC';
   const byAmount = q.sort === 'amount';
   const fx = byAmount ? JSON.stringify((await repo.setting('fx')) || {}) : null;

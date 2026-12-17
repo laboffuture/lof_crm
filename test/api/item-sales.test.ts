@@ -273,3 +273,52 @@ describe('records', () => {
     expect(inWords(100)).toBe('INR One Hundred Only');
   });
 });
+
+describe('date filters', () => {
+  it('invoices: whole days in India time, list and totals alike', async () => {
+    const i = await addItem();
+    const a = (await call(USERS.layla, 'POST', '/sales', sale([{ id: i.id, qty: 1 }], 2183))).body.sale;
+    const b = (await call(USERS.layla, 'POST', '/sales', sale([{ id: i.id, qty: 1 }], 2183))).body.sale;
+    const at = (id: string, iso: string) =>
+      t.sql("UPDATE docs SET at=?, data=json_set(data,'$.at',?) WHERE type='sale' AND id=?", iso, iso, id);
+    await at(a.id, '2026-12-01T18:29:00.000Z'); // 23:59 on 1 December in India
+    await at(b.id, '2026-12-01T18:31:00.000Z'); // 00:01 on 2 December
+    const find = async (q: string) => (await call(USERS.layla, 'GET', '/sales?' + q)).body;
+    const one = await find('from=2026-12-01&to=2026-12-01');
+    expect(one.sales.map((s: any) => s.id)).toEqual([a.id]);
+    expect(one).toMatchObject({ count: 1, total: 2183 });
+    expect((await find('from=2026-12-02')).sales.map((s: any) => s.id)).toEqual([b.id]);
+    expect((await find('to=2026-11-30')).count).toBe(0);
+    expect((await find("from=x' OR 1=1")).count).toBe(2); // not a date: ignored
+  });
+
+  it('database viewer: by the date column of the table, also in the export', async () => {
+    const token = await t.login(USERS.admin);
+    const get = (path: string) => t.call('GET', '/api/v1/admin/db/' + path, { token });
+    const tables = (await get('tables')).body.datasets;
+    const col = (name: string) => tables.find((x: any) => x.name === name).date;
+    expect([col('leads'), col('students'), col('tasks'), col('targets'), col('sequences')]).toEqual([
+      'enquiry_at',
+      'registered_on',
+      'due',
+      '',
+      '',
+    ]);
+    for (const d of tables) expect((await get(`rows?name=${d.name}&from=2026-01-01&to=2027-12-31`)).status, d.name).toBe(200);
+    const all = (await get('rows?name=leads&limit=500')).body;
+    const n = all.columns.indexOf('enquiry_at');
+    const day = (v: string) => new Date(Date.parse(v) + 4 * 36e5).toISOString().slice(0, 10);
+    const pick = day(all.rows[0][n]);
+    const some = (await get(`rows?name=leads&limit=500&from=${pick}&to=${pick}`)).body;
+    expect(some.total).toBe(all.rows.filter((r: any) => day(r[n]) === pick).length);
+    expect(some.total).toBeLessThan(all.total);
+    expect((await get(`rows.csv?name=leads&from=${pick}&to=${pick}`)).text.trim().split('\r\n').length).toBe(some.total + 1);
+  });
+
+  it('payment links: created between two days', async () => {
+    const token = await t.login(USERS.khalid);
+    const r = await t.call('GET', '/api/v1/payments/link-list?from=2026-01-01&to=2026-01-02&q=a', { token });
+    expect(r.status, r.text).toBe(200);
+    expect(r.body.total).toBe(0);
+  });
+});
