@@ -1,7 +1,6 @@
 /* View helpers shared by pages, and the role-based dashboard. */
 /* ====== helpers for views ====== */
-const inRange = (iso, r) =>
-  r === 'all' || (r === 'month' ? inMonth(iso) : NOW - new Date(iso) <= +r * 864e5);
+const inRange = (iso, r) => r === 'all' || (r === 'month' ? inMonth(iso) : NOW - new Date(iso) <= +r * 864e5);
 let optBranches = () => S.branches.filter((b) => inScope(b.id)).map((b) => [b.id, b.name]);
 // Active programmes; with a branch, only those the System Administrator has made available at that branch
 const optProgs = (b) => {
@@ -75,9 +74,22 @@ function pageDashboard() {
       (!F.branch || e.branch === F.branch) &&
       (role !== 'Counsellor' || (e.opp && oppById(e.opp) && oppById(e.opp).cslr === u.id)),
   );
-  const revM = S.pay
-    .filter((p) => p.status !== 'Cancelled' && inScope(p.branch) && inMonth(p.at) && (!F.branch || p.branch === F.branch))
-    .reduce((a, p) => a + toAED(p.amt, p.cur), 0);
+  // Collected this month in each currency as paid, not converted. Lists the currencies of the branches in view
+  // (a closed branch only if it took money this month)
+  const revM = {};
+  S.branches
+    .filter((b) => inScope(b.id) && (F.branch ? b.id === F.branch : !b.archived && b.status !== 'Closed'))
+    .map((b) => b.cur || 'AED')
+    .sort()
+    .forEach((c) => (revM[c] = 0));
+  S.pay
+    .filter(
+      (p) => p.status !== 'Cancelled' && inScope(p.branch) && inMonth(p.at) && (!F.branch || p.branch === F.branch),
+    )
+    .forEach((p) => {
+      const c = p.cur || 'AED';
+      revM[c] = (revM[c] || 0) + p.amt;
+    });
   const K = {
     newToday: () =>
       kpi(
@@ -153,8 +165,13 @@ function pageDashboard() {
     revenue: () =>
       kpi(
         'Revenue collected',
-        Math.round(revM).toLocaleString('en-US'),
-        'AED equivalent · this month',
+        Object.entries(revM)
+          .map(
+            ([c, v]) =>
+              `<span class="kpi-cur"><small>${esc(c)}</small> ${Math.round(v).toLocaleString('en-US')}</span>`,
+          )
+          .join('') || '0',
+        'This month',
         goA('payRecords'),
       ),
     discPending: () => {
