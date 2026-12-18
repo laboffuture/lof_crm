@@ -87,6 +87,7 @@ const visItem = (it) => {
   if (r === 'reassignment') return can(r, 'V') || can(r, 'C');
   if (r === '*plinks') return !!(window.canSeeLinks && window.canSeeLinks());
   if (r === '*appr') return anyApprove();
+  if (r === '*calls') return can('leads', 'V') && me().role !== 'Reception';
   if (r === '*any')
     return (
       can('configuration', 'V') ||

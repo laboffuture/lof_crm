@@ -58,9 +58,9 @@ export async function auditStmt(repo: Repo, act: string, ref: string, det: strin
 export async function addAudit(repo: Repo, act: string, ref: string, det: string, by?: string) {
   await (await auditStmt(repo, act, ref, det, by)).run();
 }
-async function newNotification(repo: Repo, n: { type: string; sev: string; text: string; route: any; roles?: string[]; branch?: string | null; cslr?: string | null }) {
+async function newNotification(repo: Repo, n: { type: string; sev: string; text: string; route: any; roles?: string[]; branch?: string | null; cslr?: string | null; to?: string[] }) {
   const id = await repo.newId('notif');
-  return { id, type: n.type, sev: n.sev, text: n.text, at: nowIso(), read: false, route: n.route, roles: n.roles, branch: n.branch ?? undefined, cslr: n.cslr ?? undefined };
+  return { id, type: n.type, sev: n.sev, text: n.text, at: nowIso(), read: false, route: n.route, roles: n.roles, branch: n.branch ?? undefined, cslr: n.cslr ?? undefined, ...(n.to ? { to: n.to } : {}) }; // to: only these staff ids see it
 }
 export async function notify(repo: Repo, n: Parameters<typeof newNotification>[1]) {
   return repo.create('notification', await newNotification(repo, n));

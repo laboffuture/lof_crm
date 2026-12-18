@@ -54,7 +54,7 @@ export async function bootstrap(env: Env, repo: Repo, user: User, perms: any) {
   const refunds = await rows(env, `SELECT data FROM docs WHERE type='refund'${T} AND ref1 IN (${enrIds}) ${oldest}`, [...sc, ...sc]);
   const approvals = await rows(env,
     `SELECT data FROM docs WHERE type='approval'${T} AND (branch IN (${S}) OR owner=? OR json_extract(data,'$.payload.to') IN (${S})) ${newest}`, [...sc, user.id, ...sc]);
-  const notifs = await rows(env, `SELECT data FROM docs WHERE type='notification'${T} AND (branch IS NULL OR branch IN (${S})) ORDER BY at DESC LIMIT 300`, sc);
+  const notifs = await rows(env, `SELECT data FROM docs WHERE type='notification'${T} AND (branch IS NULL OR branch IN (${S})) AND (json_type(data,'$.to') IS NULL OR EXISTS (SELECT 1 FROM json_each(docs.data,'$.to') WHERE value=?)) ORDER BY at DESC LIMIT 300`, [...sc, user.id]);
   const audit = can(perms, user, 'audit_logs', 'V')
     ? await rows(env, `SELECT data FROM docs WHERE type='audit' ORDER BY at DESC, rowid DESC LIMIT 1000`, [])
     : await rows(env, `SELECT data FROM docs WHERE type='audit' AND (ref1 IN (${leadIds}) OR json_extract(data,'$.by')=?) ORDER BY at DESC LIMIT 500`, [...sc, user.name]);

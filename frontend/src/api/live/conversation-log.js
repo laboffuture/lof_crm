@@ -467,6 +467,7 @@ setInterval(function () {
       S.tasks.forEach(function (t) {
         if (t.lead === l.id && t.status === 'Pending' && t.type === 'First call') {
           t.status = 'Done';
+          t.doneAt = when;
           t.outcome = 'Conversation logged';
         }
       });

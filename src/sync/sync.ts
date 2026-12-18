@@ -531,7 +531,7 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
           delete d.waMsgId; delete d.waProvider; delete d.mailId;
         } else {
           if (!(P('leads', 'E') || P('leads', 'C') || P('reassignment', 'E'))) {
-            const onlyDone = o && subset(keys, ['status', 'outcome', 'remarks']) && batchItems('calls').some((x) => !x.o && x.d.lead === d.lead);
+            const onlyDone = o && subset(keys, ['status', 'outcome', 'remarks', 'doneAt']) && batchItems('calls').some((x) => !x.o && x.d.lead === d.lead);
             if (!onlyDone) { reject(c, `${user.role} cannot manage follow-ups`); break; }
           }
           if (d.cslr && !isCounsellor(d.cslr)) d.cslr = lead.cslr;
@@ -802,7 +802,7 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
       // ---------------------------------------------------------------- notifications & audit
       case 'notifs': {
         if (o) {
-          if (!subset(keys, ['read']) || (o.branch && !inScope(o.branch))) { reject(c, 'Notifications are read-only'); break; }
+          if (!subset(keys, ['read']) || (o.branch && !inScope(o.branch)) || (o.to && !o.to.includes(user.id))) { reject(c, 'Notifications are read-only'); break; }
           writes.push({ type, doc: { ...o, read: !!d.read }, coll: c.coll });
           break;
         }

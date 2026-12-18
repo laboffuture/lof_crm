@@ -331,7 +331,7 @@ function taskCols() {
       h: '',
       f: (t) =>
         t.status === 'Pending' && can('leads', 'E')
-          ? `<button class="btn sm" data-act="mTaskDone" data-id="${t.id}">Complete</button>`
+          ? `<button class="btn sm" data-act="mTaskDone" data-id="${t.id}">Complete</button> <button class="btn sm" data-act="mResched" data-id="${t.id}">Reschedule</button>`
           : '',
     },
   ];
@@ -356,6 +356,7 @@ Object.assign(ACT, {
   mReassign: (d) => openModal('reassign', { id: d.id }),
   mAvail: (d) => openModal('avail', { id: d.id }),
   mTaskDone: (d) => openModal('taskDone', { id: d.id }),
+  mResched: (d) => openModal('resched', { id: d.id }),
   reopen(d) {
     const l = leadById(d.id);
     l.status = 'Open';
@@ -829,6 +830,60 @@ MODALS.taskDone = (m) => {
     body: `<input type="hidden" name="id" value="${t.id}"><div class="banner">${ic('phone')}Outcomes that record a call are logged as simulated.</div><div class="fgrid">${F('Task', 'x', { v: t.type + ' · due ' + fDT(t.due), dis: 1, full: 1 })}${F('Call outcome', 'outcome', { opts: OUTC, blank: 'Select outcome', req: 1 })}${F('Next follow-up (optional)', 'next', { t: 'datetime-local' })}${F('Remarks', 'notes', { t: 'textarea', full: 1 })}</div>`,
   };
 };
+// The follow-up keeps its day as Rescheduled (with the reason); a new one is planned for the new time.
+const RESCHED = [
+  'Parent asked to call later',
+  'Parent is in a meeting',
+  'Parent is travelling',
+  'Child has exams',
+  'Family needs time to decide',
+  'Counsellor not available',
+  'Other',
+];
+MODALS.resched = (m) => {
+  const t = S.tasks.find((x) => x.id === m.id),
+    l = leadById(t.lead);
+  return {
+    title: 'Reschedule – ' + l.student,
+    form: 'resched',
+    ok: 'Reschedule',
+    body: `<input type="hidden" name="id" value="${t.id}"><div class="fgrid">${F('Follow-up', 'x', { v: t.type + ' · due ' + fDT(t.due), dis: 1, full: 1 })}${F('New date / time', 'due', { t: 'datetime-local', v: locVal(new Date(NOW.getTime() + 864e5).toISOString()), req: 1 })}${F('Reason', 'reason', { opts: RESCHED, blank: 'Select reason', req: 1 })}${F('Remarks', 'remarks', { t: 'textarea', full: 1 })}</div>`,
+  };
+};
+SUB.resched = (d, f) => {
+  if (!need(f, d, ['due', 'reason'])) return;
+  const t = S.tasks.find((x) => x.id === d.id),
+    l = leadById(t.lead),
+    to = locIso(d.due);
+  if (new Date(to) < NOW) {
+    setErr(f, 'due', 'Choose a time in the future');
+    return;
+  }
+  if (t.status !== 'Pending') {
+    closeModal();
+    toast('This follow-up was closed in the meantime', 'warn');
+    return;
+  }
+  const reason = d.reason + (d.remarks ? ' – ' + d.remarks : '');
+  t.status = 'Rescheduled';
+  t.resched = { to, reason, at: nowIso(), by: me().id };
+  S.tasks.push({
+    id: 'T-' + S.seq.task++,
+    lead: l.id,
+    cslr: t.cslr,
+    due: to,
+    type: t.type,
+    status: 'Pending',
+    remarks: 'Rescheduled: ' + reason,
+    outcome: '',
+    next: '',
+  });
+  syncNext(l);
+  addEv(l, 'sys', t.type + ' moved from ' + fDT(t.due) + ' to ' + fDT(to) + ' – ' + reason);
+  addAudit('Follow-up rescheduled', l.id, t.type + ' ' + fDT(t.due) + ' → ' + fDT(to) + ' (' + reason + ')');
+  closeModal();
+  toast('Rescheduled to ' + fDT(to), 'ok');
+};
 SUB.taskDone = (d, f) => {
   if (!need(f, d, ['outcome'])) return;
   const t = S.tasks.find((x) => x.id === d.id),
@@ -842,9 +897,8 @@ SUB.taskDone = (d, f) => {
     dur: 2,
     notes: d.notes,
     next: d.next,
+    task: t.id,
   });
-  t.status = 'Done';
-  t.outcome = d.outcome;
   syncNext(l);
   closeModal();
   toast('Task completed', 'ok');

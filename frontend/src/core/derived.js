@@ -91,6 +91,7 @@ function visNotifs() {
     (n) =>
       (!n.roles || n.roles.includes(u.role)) &&
       (!n.branch || inScope(n.branch)) &&
+      (!n.to || n.to.includes(u.id)) &&
       (!n.cslr || u.role !== 'Counsellor' || n.cslr === u.id),
   );
 }

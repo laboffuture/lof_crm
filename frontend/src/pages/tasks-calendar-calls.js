@@ -47,7 +47,7 @@ PAGES.calendar = () => {
     dow = (first.getUTCDay() + 6) % 7,
     dim = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const tasks = visTasks().filter(
-    (t) => t.status !== 'Cancelled' && (!S.calCs || me().role === 'Counsellor' || t.cslr === S.calCs),
+    (t) => !['Cancelled', 'Rescheduled'].includes(t.status) && (!S.calCs || me().role === 'Counsellor' || t.cslr === S.calCs),
   );
   const cells = [];
   for (let i = 0; i < dow; i++) cells.push(null);
