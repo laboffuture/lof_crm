@@ -29,7 +29,12 @@ PAGES.tasks = (rt) => {
         'tasks' + tab,
         taskCols(),
         sets[tab].sort((a, b) => new Date(a.due) - new Date(b.due)),
-        { ps: 12, fx: [{ h: 'Branch', f: (x) => esc(branchName((leadById(x.lead) || {}).branch)) }], et: tab === 'overdue' ? 'Nothing overdue' : 'No tasks here', ed: 'Great – you are up to date.' },
+        {
+          ps: 12,
+          fx: [{ h: 'Branch', f: (x) => esc(branchName((leadById(x.lead) || {}).branch)) }],
+          et: tab === 'overdue' ? 'Nothing overdue' : 'No tasks here',
+          ed: 'Great – you are up to date.',
+        },
       ),
       { np: 1 },
     )
@@ -39,7 +44,10 @@ ACT.tTab = (d) => {
   S.route.tab = d.k;
   render();
 };
-CHG.calCs = el => { S.calCs = el.value; render() };
+CHG.calCs = (el) => {
+  S.calCs = el.value;
+  render();
+};
 
 PAGES.calendar = () => {
   const [y, m] = S.calMonth.split('-').map(Number);
@@ -47,7 +55,9 @@ PAGES.calendar = () => {
     dow = (first.getUTCDay() + 6) % 7,
     dim = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const tasks = visTasks().filter(
-    (t) => !['Cancelled', 'Rescheduled'].includes(t.status) && (!S.calCs || me().role === 'Counsellor' || t.cslr === S.calCs),
+    (t) =>
+      !['Cancelled', 'Rescheduled'].includes(t.status) &&
+      (!S.calCs || me().role === 'Counsellor' || t.cslr === S.calCs),
   );
   const cells = [];
   for (let i = 0; i < dow; i++) cells.push(null);
@@ -107,6 +117,8 @@ Object.assign(ACT, {
     render();
   },
 });
+/** The counsellor of a call: who made it, otherwise the lead's counsellor. */
+const callCslr = (c) => staffName(c.by || (leadById(c.lead) || {}).cslr);
 PAGES.calls = (rt) => {
   const f = S.callF || '';
   const cs = S.calls.filter((c) => {
@@ -134,6 +146,16 @@ PAGES.calls = (rt) => {
               return `<a ${lgo(l.id)}>${esc(l.student)}</a>`;
             },
           },
+          // who made the call; a call without one (e.g. an incoming call) shows the lead's counsellor
+          { h: 'Counsellor', f: (c) => esc(callCslr(c)), s: (c) => callCslr(c) },
+          {
+            h: 'Category',
+            f: (c) => {
+              const cat = (leadById(c.lead) || {}).cat;
+              return cat ? catB(cat) : '—';
+            },
+            s: (c) => (leadById(c.lead) || {}).cat || '',
+          },
           { h: 'Caller → Called', f: (c) => `<span class="mono">${esc(c.from)} → ${esc(c.to)}</span>` },
           { h: 'Duration', f: (c) => c.dur + ' min' },
           { h: 'Status', f: (c) => esc(c.status) },
@@ -146,7 +168,6 @@ PAGES.calls = (rt) => {
           ps: 12,
           fx: [
             { h: 'Branch', f: (x) => esc(branchName((leadById(x.lead) || {}).branch)) },
-            { h: 'Counsellor', f: (c) => esc(staffName(c.by)) },
             { h: 'Parent', f: (c) => esc((leadById(c.lead) || {}).parent) },
           ],
           row: (c) => lgo(c.lead),
