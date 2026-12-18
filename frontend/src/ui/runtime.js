@@ -93,7 +93,10 @@ function F(label, name, o) {
     id = o.id || 'f_' + name;
   let inp;
   const at =
-    (o.dis ? ' disabled' : '') + (o.chg ? ` data-change="${o.chg}"` : '') + (o.inp ? ` data-input="${o.inp}"` : '');
+    (o.dis ? ' disabled' : '') +
+    (o.chg ? ` data-change="${o.chg}"` : '') +
+    (o.inp ? ` data-input="${o.inp}"` : '') +
+    (o.ac ? ` autocomplete="${o.ac}"` : '');
   if (o.opts)
     inp = `<select id="${id}" name="${name}"${at}>${o.blank != null ? `<option value="">${esc(o.blank)}</option>` : ''}${o.opts
       .map((x) => {

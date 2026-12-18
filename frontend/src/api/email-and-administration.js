@@ -75,7 +75,15 @@ CFG.emailTpls = function () {
           {
             h: 'Template',
             f: function (t) {
-              return '<b>' + esc(t.n) + '</b><div class="muted xs">' + esc(t.cat) + '</div>';
+              var nf = (t.files || []).length;
+              return (
+                '<b>' +
+                esc(t.n) +
+                '</b><div class="muted xs">' +
+                esc(t.cat) +
+                (nf ? ' · ' + nf + ' attachment' + (nf > 1 ? 's' : '') : '') +
+                '</div>'
+              );
             },
             s: function (t) {
               return t.cat + ' ' + t.n;
@@ -191,6 +199,129 @@ ACT.etIns = function (d) {
   el.focus();
   el.selectionStart = el.selectionEnd = a + v.length;
 };
+/* ---------- attachments of a template (optional) ---------- */
+var ETF_MAX_MB = 5,
+  ETF_MAX_FILES = 5,
+  ETF_TOTAL_MB = 10,
+  ETF_ACCEPT = '.pdf,.jpg,.jpeg,.png,.gif,.webp,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt';
+function etfSize(n) {
+  return n < 1024 * 1024 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1024 / 1024).toFixed(1) + ' MB';
+}
+function etfUrl(f) {
+  return API + '/mail/template-files/' + encodeURIComponent(f.id);
+}
+/** The attachment list of the template window; `edit` adds the remove buttons and the file picker. */
+function etFilesHtml(files, edit, busy) {
+  var list = files.length
+    ? '<div class="chips">' +
+      files
+        .map(function (f, i) {
+          return (
+            '<span class="chip on">' +
+            ic('file') +
+            ' <a href="' +
+            etfUrl(f) +
+            '" target="_blank" rel="noopener">' +
+            esc(f.name) +
+            '</a> <span class="muted xs">' +
+            etfSize(f.size) +
+            '</span>' +
+            (edit
+              ? ' <a tabindex="0" data-act="etFileDel" data-i="' + i + '" aria-label="Remove ' + esc(f.name) + '">×</a>'
+              : '') +
+            '</span>'
+          );
+        })
+        .join('') +
+      '</div>'
+    : '<p class="muted sm" style="margin:0">No attachments – e-mails from this template are sent without files.</p>';
+  var pick =
+    edit && files.length < ETF_MAX_FILES
+      ? '<label class="btn sm hdpick" style="margin-top:8px">' +
+        ic('file') +
+        ' ' +
+        (busy ? 'Uploading…' : 'Add attachment') +
+        '<input type="file" multiple accept="' +
+        ETF_ACCEPT +
+        '" data-change="etFileAdd" aria-label="Add attachment"' +
+        (busy ? ' disabled' : '') +
+        '></label>'
+      : '';
+  return list + pick;
+}
+function etFilesRefresh() {
+  var box = document.getElementById('etFiles');
+  if (box && S.modal) box.innerHTML = etFilesHtml(S.modal.files || [], true, S.modal.uploading);
+}
+function etfUpload(file) {
+  return fetch(API + '/mail/template-files', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/octet-stream',
+      'x-lof-csrf': '1',
+      'x-file-name': encodeURIComponent(file.name),
+    },
+    credentials: 'same-origin',
+    body: file,
+  }).then(function (r) {
+    return r
+      .json()
+      .catch(function () {
+        return null;
+      })
+      .then(function (j) {
+        if (!r.ok) throw new Error((j && j.error) || 'Upload failed (' + r.status + ')');
+        return j.file;
+      });
+  });
+}
+// Not a full render: the subject and message being typed stay as they are
+CHG.etFileAdd = function (el) {
+  var m = S.modal,
+    picked = Array.prototype.slice.call(el.files || []);
+  if (!m || m.t !== 'etTpl' || !picked.length || m.uploading) return;
+  var files = m.files,
+    total = files.reduce(function (s, f) {
+      return s + f.size;
+    }, 0),
+    ok = [];
+  picked.forEach(function (f) {
+    var ext = (f.name.match(/\.([a-z0-9]+)$/i) || [])[1] || '';
+    if (ETF_ACCEPT.split(',').indexOf('.' + ext.toLowerCase()) < 0)
+      toast(f.name + ': this kind of file cannot be attached', 'err');
+    else if (f.size > ETF_MAX_MB * 1024 * 1024) toast(f.name + ': larger than ' + ETF_MAX_MB + ' MB', 'err');
+    else if (files.length + ok.length >= ETF_MAX_FILES)
+      toast('At most ' + ETF_MAX_FILES + ' attachments per template', 'err');
+    else if (total + f.size > ETF_TOTAL_MB * 1024 * 1024)
+      toast(f.name + ': attachments can be at most ' + ETF_TOTAL_MB + ' MB together', 'err');
+    else {
+      ok.push(f);
+      total += f.size;
+    }
+  });
+  if (!ok.length) return;
+  m.uploading = true;
+  etFilesRefresh();
+  ok.reduce(function (p, f) {
+    return p.then(function () {
+      return etfUpload(f)
+        .then(function (meta) {
+          if (S.modal === m) m.files.push(meta);
+        })
+        .catch(function (e) {
+          toast(f.name + ': ' + e.message, 'err');
+        });
+    });
+  }, Promise.resolve()).then(function () {
+    m.uploading = false;
+    etFilesRefresh();
+  });
+};
+ACT.etFileDel = function (d) {
+  if (!S.modal || !S.modal.files) return;
+  S.modal.files.splice(+d.i, 1);
+  etFilesRefresh();
+};
 MODALS.etTpl = function (m) {
   var meta = etMeta(),
     src = etById(m.id || m.copy);
@@ -198,6 +329,7 @@ MODALS.etTpl = function (m) {
     ? Object.assign({}, src)
     : { cat: ET.cat || meta.categories[0], n: '', subject: '', body: '', branch: 'All', active: true };
   if (m.copy) t.n = t.n + ' (copy)';
+  if (!m.files) m.files = (t.files || []).slice(); // a duplicate shares the same files
   var chips = Object.keys(meta.placeholders)
     .map(function (k) {
       return (
@@ -247,10 +379,21 @@ MODALS.etTpl = function (m) {
       }) +
       '<div class="f full"><label>Placeholders – click to insert at the cursor</label><div class="chips">' +
       chips +
+      '</div></div>' +
+      '<div class="f full"><label>Attachments <span class="muted xs">optional · sent with every e-mail from this template · PDF, photos, Word, Excel, PowerPoint, CSV or text, up to ' +
+      ETF_MAX_FILES +
+      ' files, ' +
+      ETF_MAX_MB +
+      ' MB each</span></label><div id="etFiles">' +
+      etFilesHtml(m.files, true, m.uploading) +
       '</div></div></div>',
   };
 };
 SUB.etTpl = function (d, f) {
+  if (S.modal && S.modal.uploading) {
+    toast('Wait until the attachment has finished uploading', 'err');
+    return;
+  }
   if (!need(f, d, ['n', 'subject', 'body'])) return;
   var known = etMeta().placeholders,
     name = d.n.trim(),
@@ -283,8 +426,12 @@ SUB.etTpl = function (d, f) {
     return;
   }
   var o = { cat: d.cat, n: name, subject: d.subject.trim(), body: d.body, branch: branch, active: !!d.active };
-  if (d.oid) Object.assign(etById(d.oid), o);
-  else {
+  var files = (S.modal && S.modal.files) || [];
+  if (files.length) o.files = files.slice();
+  if (d.oid) {
+    Object.assign(etById(d.oid), o);
+    if (!files.length) delete etById(d.oid).files;
+  } else {
     var next =
       etList().reduce(function (mx, t) {
         return Math.max(mx, +String(t.id).replace(/\D/g, '') || 0);
@@ -317,6 +464,11 @@ MODALS.etPreview = function (m) {
       esc(etSample(t.body || '')) +
       '</div>' +
       etReceiptExtras(t) +
+      (t.files && t.files.length
+        ? '<div style="padding:10px 14px;border-top:1px solid var(--bd)"><div class="muted xs" style="margin-bottom:6px">Attached to every e-mail</div>' +
+          etFilesHtml(t.files, false) +
+          '</div>'
+        : '') +
       '</div>',
   };
 };
@@ -471,6 +623,7 @@ CFG.mailOut = function () {
     F('Username', 'user', { v: sm.user, req: 1, ph: 'ranjith@laboffuture.com', help: 'The full mailbox address' }) +
     F('Password', 'pass', {
       t: 'password',
+      ac: 'new-password', // never the browser's saved CRM sign-in password
       ph: sm.passSet ? '•••••••• saved – leave empty to keep' : 'App password',
       req: !sm.passSet,
       help: 'Google Workspace: a 16-character <b>app password</b> (not the normal password). Stored encrypted on the server and never shown again.',
@@ -1697,6 +1850,16 @@ MODALS.mailSend = function () {
         inp: 'msBody',
         help: 'Placeholders such as {student_name} are filled in for each recipient.',
       }) +
+      (function () {
+        var cur = tpls.find(function (x) {
+          return x.id === MS.tpl;
+        });
+        return cur && cur.files && cur.files.length
+          ? '<div class="f full"><label>Attachments from the template</label>' +
+              etFilesHtml(cur.files, false) +
+              '</div>'
+          : '';
+      })() +
       '<div class="f full"><label>Placeholders – click to insert at the cursor</label><div class="chips">' +
       chips +
       '</div></div></div>',
@@ -1719,6 +1882,7 @@ SUB.mailSend = function (d, f) {
       return req('POST', '/mail/compose', {
         targets: r.targets,
         template: t ? t.n : 'Composed e-mail',
+        templateId: t ? t.id : undefined, // the template's attachments go with the e-mail
         subject: d.subject,
         body: d.body,
         reply: MS.reply || undefined,
@@ -2055,53 +2219,126 @@ ACT.mailAutoRun = function () {
 };
 
 function etReceiptExtras(t) {
-  var a = S.cfg.mailAuto || {}, tpl = (a.receipt && a.receipt.tpl) || 'Fee receipt';
+  var a = S.cfg.mailAuto || {},
+    tpl = (a.receipt && a.receipt.tpl) || 'Fee receipt';
   if (t.n !== tpl) return '';
-  var rc = etSample('{receipt_no}'), inv = 'INV-26-0042';
-  var chip = function (n) { return '<span class="badge" style="display:inline-flex;gap:6px;align-items:center;padding:5px 10px">' + ic('download') + esc(n) + '</span>'; };
-  return '<div style="padding:12px 14px;border-top:1px solid var(--bd);background:var(--bg2,rgba(127,127,127,.06))">' +
-    '<div class="sm" style="margin-bottom:8px"><b>Sent with this message</b> <span class="muted xs">– automatically, after each payment (Email Automation → Receipt confirmations' + (a.receipt && a.receipt.on ? ', on' : ', currently off') + ')</span></div>' +
+  var rc = etSample('{receipt_no}'),
+    inv = 'INV-26-0042';
+  var chip = function (n) {
+    return (
+      '<span class="badge" style="display:inline-flex;gap:6px;align-items:center;padding:5px 10px">' +
+      ic('download') +
+      esc(n) +
+      '</span>'
+    );
+  };
+  return (
+    '<div style="padding:12px 14px;border-top:1px solid var(--bd);background:var(--bg2,rgba(127,127,127,.06))">' +
+    '<div class="sm" style="margin-bottom:8px"><b>Sent with this message</b> <span class="muted xs">– automatically, after each payment (Email Automation → Receipt confirmations' +
+    (a.receipt && a.receipt.on ? ', on' : ', currently off') +
+    ')</span></div>' +
     '<div class="xs muted" style="margin-bottom:8px">Below the message: the receipt in the Lab of Future layout – amount paid, items, VAT, totals and payment history.</div>' +
-    '<div class="row" style="gap:8px;flex-wrap:wrap">' + chip('Invoice-' + inv + '.pdf') + chip('Receipt-' + rc + '.pdf') + '</div></div>';
+    '<div class="row" style="gap:8px;flex-wrap:wrap">' +
+    chip('Invoice-' + inv + '.pdf') +
+    chip('Receipt-' + rc + '.pdf') +
+    '</div></div>'
+  );
 }
 
 ACT.mailInCheck = function () {
   toast('Checking the mailbox…');
   req('POST', '/mail/inbound/check', {})
     .then(function (r) {
-      toast(r.message, r.status === 'error' ? 'err' : (r.status === 'ok' || r.status === 'started') ? 'ok' : 'warn');
-      MAIL.inbox = null; MAIL.status = null; mailLoad();
+      toast(r.message, r.status === 'error' ? 'err' : r.status === 'ok' || r.status === 'started' ? 'ok' : 'warn');
+      MAIL.inbox = null;
+      MAIL.status = null;
+      mailLoad();
       return r.imported ? reload(false) : null;
     })
-    .catch(function (e) { toast(e.message, 'err'); });
+    .catch(function (e) {
+      toast(e.message, 'err');
+    });
 };
 
 window.mailReplyBtn = function (type, id, c, i) {
   if (!c || !c.inbound || c.ch !== 'Email' || !canMail(MAIL_RES[type])) return '';
-  return '<div style="margin-top:6px"><button class="btn sm" type="button" data-act="mailReply" data-t="' + type + '" data-id="' + esc(id) + '"' +
-    (type === 'student' ? ' data-i="' + i + '"' : ' data-c="' + esc(c.id) + '"') + '>' + ic('mail') + ' Reply</button>' +
-    (c.repliedAt ? ' <span class="muted xs">Replied ' + fDT(c.repliedAt) + (c.repliedBy ? ' by ' + esc(c.repliedBy) : '') + '</span>' : '') + '</div>';
+  return (
+    '<div style="margin-top:6px"><button class="btn sm" type="button" data-act="mailReply" data-t="' +
+    type +
+    '" data-id="' +
+    esc(id) +
+    '"' +
+    (type === 'student' ? ' data-i="' + i + '"' : ' data-c="' + esc(c.id) + '"') +
+    '>' +
+    ic('mail') +
+    ' Reply</button>' +
+    (c.repliedAt
+      ? ' <span class="muted xs">Replied ' +
+        fDT(c.repliedAt) +
+        (c.repliedBy ? ' by ' + esc(c.repliedBy) : '') +
+        '</span>'
+      : '') +
+    '</div>'
+  );
 };
 ACT.mailReply = function (d) {
   var c = null;
-  if (d.t === 'student') { var s = (S.students || []).find(function (x) { return x.id === d.id; }); c = s && (s.comm || [])[+d.i]; }
-  else c = (S.comms || []).find(function (x) { return x.id === d.c; });
-  if (!c) { toast('That e-mail was not found – refresh the page', 'err'); return; }
+  if (d.t === 'student') {
+    var s = (S.students || []).find(function (x) {
+      return x.id === d.id;
+    });
+    c = s && (s.comm || [])[+d.i];
+  } else
+    c = (S.comms || []).find(function (x) {
+      return x.id === d.c;
+    });
+  if (!c) {
+    toast('That e-mail was not found – refresh the page', 'err');
+    return;
+  }
   // braces would be read as placeholders, so the parent's own text keeps them as ( )
-  var safe = function (x) { return String(x || '').replace(/[{}]/g, function (m) { return m === '{' ? '(' : ')'; }); };
+  var safe = function (x) {
+    return String(x || '').replace(/[{}]/g, function (m) {
+      return m === '{' ? '(' : ')';
+    });
+  };
   var subj = safe(c.subject || c.subj || '');
-  var quoted = safe(c.text).split('\n').map(function (l) { return '> ' + l; }).join('\n');
+  var quoted = safe(c.text)
+    .split('\n')
+    .map(function (l) {
+      return '> ' + l;
+    })
+    .join('\n');
   msOpen({
-    fixed: [{ type: d.t, id: d.id }], subject: /^re:/i.test(subj) ? subj : 'Re: ' + subj,
+    fixed: [{ type: d.t, id: d.id }],
+    subject: /^re:/i.test(subj) ? subj : 'Re: ' + subj,
     body: '\n\n\nOn ' + fDT(c.at) + ', ' + safe(c.from || '') + ' wrote:\n' + quoted,
-    reply: { type: d.t, id: d.id, comm: d.t === 'lead' ? d.c : undefined, index: d.t === 'student' ? +d.i : undefined }, replyTo: c.from || '',
+    reply: { type: d.t, id: d.id, comm: d.t === 'lead' ? d.c : undefined, index: d.t === 'student' ? +d.i : undefined },
+    replyTo: c.from || '',
   });
 };
-CHG.msAud = function (el) { MS[el.name] = el.value; if (el.name === 'src') { MS.status = MS_SRC[el.value].def; MS.prog = ''; } render(); };
-CHG.msTpl = function (el) {
-  var t = (S.cfg.emailTpls || []).find(function (x) { return x.id === el.value; });
-  MS.tpl = el.value; if (t) { MS.subject = t.subject; MS.body = t.body; }
+CHG.msAud = function (el) {
+  MS[el.name] = el.value;
+  if (el.name === 'src') {
+    MS.status = MS_SRC[el.value].def;
+    MS.prog = '';
+  }
   render();
 };
-INP.msSubj = function (el) { MS.subject = el.value; };
-INP.msBody = function (el) { MS.body = el.value; };
+CHG.msTpl = function (el) {
+  var t = (S.cfg.emailTpls || []).find(function (x) {
+    return x.id === el.value;
+  });
+  MS.tpl = el.value;
+  if (t) {
+    MS.subject = t.subject;
+    MS.body = t.body;
+  }
+  render();
+};
+INP.msSubj = function (el) {
+  MS.subject = el.value;
+};
+INP.msBody = function (el) {
+  MS.body = el.value;
+};
