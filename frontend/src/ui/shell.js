@@ -289,7 +289,8 @@ function modalHtml() {
   const def = MODALS[m.t];
   if (!def) return '';
   const x = def(m);
-  return `<div class="ov" data-act="ovClose"><div class="modal ${x.size || ''}" role="dialog" aria-modal="true" aria-label="${esc(x.title)}"><div class="mh"><h3>${esc(x.title)}</h3><button class="iconbtn" data-act="closeModal" aria-label="Close">${ic('x')}</button></div>${x.form ? `<form id="mform" data-submit="${x.form}" novalidate><div class="mb">${x.body}</div></form>` : `<div class="mb">${x.body}</div>`}<div class="mf">${x.foot === false ? '' : x.foot || `<button class="btn" data-act="closeModal">Cancel</button>${x.form ? `<button class="btn ${x.danger ? 'danger' : 'primary'}" type="submit" form="mform">${esc(x.ok || 'Save')}</button>` : ''}`}</div></div></div>`;
+  // A click outside the window does not close it: only the × or Cancel (or Escape) do, so typed data is never lost
+  return `<div class="ov"><div class="modal ${x.size || ''}" role="dialog" aria-modal="true" aria-label="${esc(x.title)}"><div class="mh"><h3>${esc(x.title)}</h3><button class="iconbtn" data-act="closeModal" aria-label="Close">${ic('x')}</button></div>${x.form ? `<form id="mform" data-submit="${x.form}" novalidate><div class="mb">${x.body}</div></form>` : `<div class="mb">${x.body}</div>`}<div class="mf">${x.foot === false ? '' : x.foot || `<button class="btn" data-act="closeModal">Cancel</button>${x.form ? `<button class="btn ${x.danger ? 'danger' : 'primary'}" type="submit" form="mform">${esc(x.ok || 'Save')}</button>` : ''}`}</div></div></div>`;
 }
 const MODALS = {};
 function callPopHtml() {
@@ -340,9 +341,6 @@ Object.assign(ACT, {
   },
   closeModal() {
     closeModal();
-  },
-  ovClose(d, el, e) {
-    if (e.target === el) closeModal();
   },
   simCall() {
     const c = leadScope().filter((l) => l.cslr);
