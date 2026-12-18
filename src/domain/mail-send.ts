@@ -6,6 +6,7 @@ import { Repo, nowIso } from '../lib/db';
 import { calcFee, dayKey, feeFor, r2 } from './core';
 import { instStatus } from './terms';
 import { findEmailTemplate, renderEmailTemplate } from './email-templates';
+import { tplFilesOf, type TplFile } from './email-tpl-files';
 
 export type MailTargetType = 'lead' | 'opp' | 'student';
 export interface MailTarget { type: MailTargetType; id: string }
@@ -68,16 +69,17 @@ export async function resolveTarget(repo: Repo, cfg: any, L: Lookups, t: MailTar
 }
 
 /** Writes the e-mail to the history as Queued and returns the job that sends it. */
-export async function queueMail(repo: Repo, r: Resolved, subject: string, text: string, tpl: string, by: string, thread: Thread = {}, docs?: MailDocs): Promise<Job> {
+export async function queueMail(repo: Repo, r: Resolved, subject: string, text: string, tpl: string, by: string, thread: Thread = {}, docs?: MailDocs, files?: TplFile[]): Promise<Job> {
   const at = nowIso();
+  const att = files?.length ? { files } : {}; // template attachments, read when the e-mail is sent
   if (r.type === 'student') {
     const s = await repo.get<any>('student', r.id);
-    s.comm = [...(s.comm || []), { at, ch: 'Email', tpl, subject, text, to: r.to, status: 'Queued', by, ...thread, ...(docs ? { docs } : {}) }];
+    s.comm = [...(s.comm || []), { at, ch: 'Email', tpl, subject, text, to: r.to, status: 'Queued', by, ...thread, ...(docs ? { docs } : {}), ...att }];
     await repo.put('student', s);
     return { kind: 'send_student_mail', studentId: s.id, index: s.comm.length - 1 };
   }
   const id = await repo.newId('cm');
-  await repo.put('comm', { id, lead: r.leadId, ch: 'Email', tpl, subj: subject, text, at, status: 'Queued', by, to: r.to, test: r.test || undefined, ...thread });
+  await repo.put('comm', { id, lead: r.leadId, ch: 'Email', tpl, subj: subject, text, at, status: 'Queued', by, to: r.to, test: r.test || undefined, ...thread, ...att });
   return { kind: 'send_comm', id };
 }
 
@@ -107,9 +109,12 @@ async function replyTo(repo: Repo, rp: MailReply, by: string): Promise<{ from: s
 }
 
 /** Individual or bulk e-mail written by a user: one personalised e-mail per recipient. */
-export async function composeMail(env: Env, user: User, targets: MailTarget[], m: { name: string; subject: string; body: string; reply?: MailReply }) {
+export async function composeMail(env: Env, user: User, targets: MailTarget[], m: { name: string; subject: string; body: string; reply?: MailReply; tplId?: string }) {
   const repo = new Repo(env.DB, user.name);
   const cfg = await repo.setting<any>('cfg');
+  // The chosen template's attachments go with every copy (the text may have been changed in the e-mail window)
+  const chosen = m.tplId ? (cfg?.emailTpls || []).find((t: any) => t.id === m.tplId && t.active) : null;
+  const files = tplFilesOf(chosen);
   const L = await lookups(repo);
   const jobs: Job[] = [], skipped: { type: string; id: string; reason: string }[] = [], seen = new Set<string>();
   // a reply answers one received e-mail of exactly this one record
@@ -124,7 +129,7 @@ export async function composeMail(env: Env, user: User, targets: MailTarget[], m
     // a student's reply goes back to the parent who wrote (siblings and second parents share records)
     if (rp && !('skip' in rp) && t.type === 'student' && /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(rp.from || '')) r.to = rp.from;
     const out = renderEmailTemplate({ subject: m.subject, body: m.body }, r.values);
-    jobs.push(await queueMail(repo, r, out.subject, out.body, rp ? 'Reply' : m.name || 'Composed e-mail', user.name, rp && !('skip' in rp) ? rp.thread : {}));
+    jobs.push(await queueMail(repo, r, out.subject, out.body, rp ? 'Reply' : m.name || 'Composed e-mail', user.name, rp && !('skip' in rp) ? rp.thread : {}, undefined, files));
     if (rp && !('skip' in rp)) await rp.mark();
   }
   return { jobs, queued: jobs.length, skipped };
@@ -206,7 +211,7 @@ export async function runMailAutomations(env: Env, now = Date.now(), opts: { for
     else if (!t) status = `Skipped – template "${tplName}" is switched off`;
     else {
       const m = renderEmailTemplate(t, { ...r.values, ...extra, ...(more ? await more() : {}) });
-      jobs.push(await queueMail(repo, r, m.subject, m.body, t.n, 'Email automation', {}, docs));
+      jobs.push(await queueMail(repo, r, m.subject, m.body, t.n, 'Email automation', {}, docs, tplFilesOf(t)));
       counts[kind] = (counts[kind] || 0) + 1;
     }
     await env.DB.prepare('UPDATE webhook_events SET result=? WHERE provider=? AND event_id=?')

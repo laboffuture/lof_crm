@@ -2,7 +2,9 @@
 // unchanged in Vitest (same SQL, same migrations, no mocks of the data layer).
 import { DatabaseSync } from 'node:sqlite';
 
-const norm = (v: unknown) => (v === undefined ? null : typeof v === 'boolean' ? (v ? 1 : 0) : v);
+// Like D1: an ArrayBuffer is stored as a BLOB
+const norm = (v: unknown) =>
+  v === undefined ? null : typeof v === 'boolean' ? (v ? 1 : 0) : v instanceof ArrayBuffer ? new Uint8Array(v) : v;
 
 class Stmt {
   constructor(private db: DatabaseSync, private sql: string, private args: unknown[] = []) {}

@@ -1142,4 +1142,20 @@ html[data-theme='dark'] .step div.on {
   height: 100vh;
   height: 100dvh;
   border-radius: 0;
+
+/* file picker button (Email Templates → Attachments): the input stays in the tab order but is not drawn */
+.hdpick {
+  position: relative;
+  cursor: pointer;
+}
+.hdpick input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+}
+.hdpick:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }

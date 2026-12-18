@@ -14,6 +14,7 @@ import { calendarInsert } from '../integrations/gcal-email';
 import { deliverEmail } from './mail';
 import { loadBillingDoc, invoicePdf, receiptPdf, paymentEmailHtml, docFileNames } from './billing-docs';
 import type { MailAttachment } from '../integrations/smtp';
+import { tplAttachments } from './email-tpl-files';
 import { gatewayFor, telrCreate, razorpayCancel, type LinkInput } from '../integrations/payments';
 import { assertEasebuzzCurrency, easebuzzCreate, easebuzzEnvironment, easebuzzSetup } from '../integrations/easebuzz';
 import { addAudit, addEv, dayKey, fmtDT, money, notify, recordPayment, r2, templateParams } from './core';
@@ -209,7 +210,11 @@ export async function sendComm(env: Env, repo: Repo, commId: string) {
       const mode = modeFor(env, cfg, 'email', isTest);
       const branch = await repo.get<any>('branch', l.branch);
       const subject = c.subj || tpl?.subject || `Your enquiry at Lab of Future ${branch?.name || ''}`.trim();
-      const r = await deliverEmail(env, cfg, { mode, isTest }, { to: l.email, subject, text: c.text, ref: c.id, inReplyTo: c.inReplyTo, references: c.refs });
+      // Attachments of the template the e-mail was made from
+      const att = await tplAttachments(env.DB, c.files);
+      const r = await deliverEmail(env, cfg, { mode, isTest }, { to: l.email, subject, text: c.text, ref: c.id, inReplyTo: c.inReplyTo, references: c.refs, ...(att.attachments.length ? { attachments: att.attachments } : {}) });
+      if (att.attachments.length) c.attached = att.attachments.map((a) => a.filename);
+      if (att.missing.length) c.notAttached = att.missing; // removed from the template since the e-mail was queued
       c.mailId = r.id;
       c.status = mode === 'live' ? 'Sent' : 'Sent (mock)';
     }
@@ -251,6 +256,10 @@ export async function sendStudentMail(env: Env, repo: Repo, studentId: string, i
         console.warn(`invoice/receipt for ${entry.docs.payment} not attached:`, err?.message || err); // the text e-mail still goes out
       }
     }
+    // Attachments of the template the e-mail was made from, after any invoice and receipt
+    const att = await tplAttachments(env.DB, entry.files);
+    if (att.attachments.length) extra = { ...extra, attachments: [...(extra.attachments || []), ...att.attachments] };
+    if (att.missing.length) entry.notAttached = att.missing;
     const r = await deliverEmail(env, cfg, { mode, isTest: repo.isTest || !!s.test }, { to, subject: entry.subject || `Welcome to Lab of Future – ${s.first} ${s.last} (${s.id})`, text: entry.text, ref: s.id, inReplyTo: entry.inReplyTo, references: entry.refs, ...extra });
     if (extra.attachments) entry.attached = extra.attachments.map((a) => a.filename);
     entry.mailId = r.id;

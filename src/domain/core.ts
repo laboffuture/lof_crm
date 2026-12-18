@@ -245,6 +245,11 @@ export async function createLead(repo: Repo, input: NewLeadInput, by = 'System',
   for (const [tid, key] of [['T1', 'wa'], ['T2', 'wa'], ['T3', 'em']] as const) {
     const t = (cfg.comms || []).find((x: any) => x.id === tid);
     if (!t || !t.auto || opts.noAutoMessages || pendingRouting) continue;
+    // E-mail is optional on a lead: without an address the welcome e-mail is skipped, not queued to fail
+    if (key === 'em' && !String(l.email || '').trim()) {
+      l.events.push({ at: nowIso(), type: 'sys', text: `${t.ch} "${t.n}" not sent – the lead has no e-mail address`, by: 'System' });
+      continue;
+    }
     const blocked = cfg.consentReq?.[key] && !l[key];
     const cid = await repo.newId('cm');
     statements.push(await repo.createStmt('comm', {

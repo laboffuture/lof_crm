@@ -24,6 +24,7 @@ import { calcFee, feeFor, r2, recalcEnrollment, money, dayKey, msgFrom, addEv, n
 import { hashPassword } from '../lib/crypto';
 import { buildSched, daysBetween, refundCalc, termProblem, refundProblem, targetsProblem, recTargetsProblem, lmsProblem } from '../domain/terms';
 import { checkEmailTemplates } from '../domain/email-templates';
+import { checkTplFiles } from '../domain/email-tpl-files';
 import { checkMailSettings } from '../domain/mail';
 import { checkMailAuto } from '../domain/mail-send';
 import { activatePaidLms, LMS_CONTRACT, prepareLmsOrder, studentEmailKey } from '../domain/lms-orders';
@@ -884,6 +885,9 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
       if (doc.emailTpls !== undefined) {
         const r = checkEmailTemplates(doc.emailTpls, branches.map((b) => b.id));
         if ('problem' in r) { rejected.push({ coll: 'settings', id: 'cfg', reason: r.problem }); continue; }
+        // attachments: only files uploaded to the CRM, with their stored name, type and size
+        const files = await checkTplFiles(env.DB, r.tpls);
+        if (files) { rejected.push({ coll: 'settings', id: 'cfg', reason: files }); continue; }
         doc.emailTpls = r.tpls;
       }
       const mail = checkMailSettings(doc.mailOut, doc.mailIn, branches);

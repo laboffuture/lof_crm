@@ -36,7 +36,7 @@ function fakeImap(o: { pass?: string; uidValidity?: number } = {}) {
     const handle = (line: string) => {
       const [tag, ...rest] = line.split(' '), cmd = rest.join(' ');
       log.push(cmd.startsWith('LOGIN') ? 'LOGIN …' : cmd);
-      if (cmd.startsWith('LOGIN')) return say(cmd.includes(`"${o.pass ?? 'abcd efgh ijkl mnop'}"`) ? `${tag} OK LOGIN completed` : `${tag} NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)`);
+      if (cmd.startsWith('LOGIN')) return say(cmd.includes(`"${o.pass ?? 'abcdefghijklmnop'}"`) ? `${tag} OK LOGIN completed` : `${tag} NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)`);
       if (cmd === 'SELECT INBOX') { say(`* ${box.size} EXISTS`); say(`* OK [UIDVALIDITY ${o.uidValidity ?? 7}] UIDs valid`); say(`* OK [UIDNEXT ${next}] next`); return say(`${tag} OK [READ-WRITE] SELECT completed`); }
       let m = /^UID SEARCH UID (\d+):\*$/.exec(cmd);
       if (m) { const from = +m[1]; const u = [...box.keys()].filter((k) => k >= from); say('* SEARCH ' + (u.length ? u : [Math.max(...box.keys())]).join(' ')); return say(`${tag} OK SEARCH completed`); }
@@ -52,7 +52,9 @@ function fakeImap(o: { pass?: string; uidValidity?: number } = {}) {
   };
   return { connect, log, seen, add: (raw: string) => { box.set(next, raw); return next++; } };
 }
-const SRV = { host: 'imap.gmail.com', port: 993, user: 'ranjith@laboffuture.com', pass: 'abcd efgh ijkl mnop' };
+// A Google app password is 16 letters; Google shows it in four groups with spaces, which are not part of it
+const SRV = { host: 'imap.gmail.com', port: 993, user: 'ranjith@laboffuture.com', pass: 'abcdefghijklmnop' };
+const SHOWN = 'abcd efgh ijkl mnop';
 
 describe('decoding a received e-mail', () => {
   it('reads sender, encoded subject, thread headers and only the new part of the text', () => {
@@ -118,7 +120,7 @@ describe('reading the mailbox (every 5 minutes / Check now)', () => {
     t = await setup({ INTEGRATION_MODE: 'auto' } as any);
     f = fakeImap();
     const tok = await t.login(USERS.admin);
-    expect((await t.call('PUT', '/api/v1/mail/smtp', { token: tok, body: { host: 'smtp.gmail.com', port: 465, security: 'ssl', user: 'ranjith@laboffuture.com', from: 'ranjith@laboffuture.com', pass: SRV.pass } })).status).toBe(200);
+    expect((await t.call('PUT', '/api/v1/mail/smtp', { token: tok, body: { host: 'smtp.gmail.com', port: 465, security: 'ssl', user: 'ranjith@laboffuture.com', from: 'ranjith@laboffuture.com', pass: SHOWN } })).status).toBe(200);
     await t.sql(`UPDATE settings SET data=json_set(data,'$.mailIn',json('{"on":true,"unknown":"review","branch":"","prog":"","block":[],"notify":true}')) WHERE key='cfg'`);
     lead = JSON.parse((await t.sql<any>("SELECT data FROM docs WHERE type='lead' AND ref2 <> '' AND json_extract(data,'$.em')=1 AND json_extract(data,'$.status')='Open' AND ref2 NOT IN (SELECT lower(json_extract(p.value,'$.email')) FROM docs d, json_each(json_extract(d.data,'$.parents')) p WHERE d.type='student') LIMIT 1"))[0].data);
   });

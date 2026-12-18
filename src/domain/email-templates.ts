@@ -30,7 +30,11 @@ export const EMAIL_PLACEHOLDERS: Record<string, { label: string; sample: string 
   remarks: { label: "Teacher's remarks", sample: 'Great progress with sensors this month.' },
 };
 
-export interface EmailTemplate { id: string; cat: string; n: string; subject: string; body: string; branch: string; active: boolean }
+export interface EmailTemplate {
+  id: string; cat: string; n: string; subject: string; body: string; branch: string; active: boolean;
+  /** Optional attachments (src/domain/email-tpl-files.ts); checked against the stored files when saved */
+  files?: { id: string; name: string; type: string; size: number }[];
+}
 
 export const DEFAULT_EMAIL_TEMPLATES: EmailTemplate[] = [
   { id: 'ET1', cat: 'Admissions', n: 'Document request', branch: 'All', active: true, subject: 'Documents needed for {student_name}',
@@ -82,7 +86,7 @@ export function checkEmailTemplates(list: unknown, branchIds: string[]): { probl
     if (bad !== undefined) return { problem: `${where} uses an unknown placeholder {${bad}}` };
     const branch = String(t.branch ?? 'All');
     if (branch !== 'All' && !branchIds.includes(branch)) return { problem: `${where} has an unknown branch` };
-    out.push({ id: t.id, cat: t.cat, n: name, subject, body, branch, active: t.active !== false });
+    out.push({ id: t.id, cat: t.cat, n: name, subject, body, branch, active: t.active !== false, ...(Array.isArray(t.files) && t.files.length ? { files: t.files } : {}) });
   }
   return { tpls: out };
 }

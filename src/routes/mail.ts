@@ -6,7 +6,10 @@
 //   GET  /api/v1/mail/inbound             the 50 most recent received e-mails and how each was filed
 //   POST /api/v1/mail/inbound/simulate    { from, fromName, subject, text }  runs the Email Incoming rules on a sample e-mail
 //   POST /api/v1/mail/inbound/check       reads new e-mails from the mailbox now (otherwise every 5 minutes)
-//   POST /api/v1/mail/compose             { targets: [{ type: lead|opp|student, id }], template, subject, body, reply? }  individual / bulk e-mail
+//   POST /api/v1/mail/template-files      upload an attachment for an e-mail template (raw body, name in x-file-name)
+//   GET  /api/v1/mail/template-files/:id  open or download a template attachment
+//   POST /api/v1/mail/compose             { targets: [{ type: lead|opp|student, id }], template, templateId?, subject, body, reply? }  individual / bulk e-mail
+//                                         templateId: the chosen template's attachments go with every copy
 //                                         reply = { type: lead|student, id, comm?: lead comm id, index?: student comm index }
 //                                         answers a received e-mail in the same conversation
 //   GET  /api/v1/mail/automation/log      the 100 most recent automated e-mails (Configuration → Email Automation)
@@ -21,6 +24,7 @@ import { addAudit } from '../domain/core';
 import { deliverEmail, processInboundEmail, recentInbound, mailInStatus, pollMailbox } from '../domain/mail';
 import { composeMail, recentAutoMail, runMailAutomations, MAX_BULK, type MailTarget } from '../domain/mail-send';
 import { EMAIL_PLACEHOLDERS } from '../domain/email-templates';
+import { TPL_FILE_MAX, readTplFile, saveTplFile } from '../domain/email-tpl-files';
 import { modeFor, smtpMissing } from '../integrations/base';
 import { SMTP_DEFAULTS, type SmtpSecurity } from '../integrations/smtp';
 import { emailPing } from '../integrations/gcal-email';
@@ -60,7 +64,10 @@ mail.put('/smtp', async (c) => {
   if (!(await allow(c.env, 'mail-smtp:' + user.id, 20, 3600))) throw new HttpError(429, 'At most 20 changes per hour');
   const b = (await c.req.json().catch(() => ({}))) || {};
   const host = String(b.host || '').trim().toLowerCase(), port = Number(b.port), security = String(b.security || '') as SmtpSecurity;
-  const login = String(b.user || '').trim(), from = String(b.from || '').trim().toLowerCase(), pass = String(b.pass ?? '');
+  const login = String(b.user || '').trim(), from = String(b.from || '').trim().toLowerCase();
+  // Google shows an app password as four groups ("abcd efgh ijkl mnop"); the spaces are not part of it
+  const gmail = /(^|\.)(gmail|googlemail)\.com$/.test(host);
+  const pass = gmail ? String(b.pass ?? '').replace(/\s+/g, '') : String(b.pass ?? '');
   if (!HOST_RE.test(host) || host.length > 253) throw new HttpError(400, 'Enter the SMTP server name, e.g. smtp.gmail.com');
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new HttpError(400, 'Port must be a number from 1 to 65535 (465 for SSL, 587 for STARTTLS)');
   if (port === 25) throw new HttpError(400, 'Port 25 is blocked for outgoing mail – use 465 (SSL) or 587 (STARTTLS)');
@@ -136,6 +143,42 @@ mail.post('/inbound/simulate', async (c) => {
   return c.json({ ok: true, status: r.status, ref: r.ref || null, refType: r.refType || null });
 });
 
+// ---------------- attachments of e-mail templates (Configuration → Email Templates)
+// The file is the request body, its name in x-file-name (URI-encoded); saving the template then lists it.
+mail.post('/template-files', async (c) => {
+  need(c, 'configuration', 'E');
+  const user = c.get('user');
+  if (Number(c.req.header('content-length') || 0) > TPL_FILE_MAX)
+    throw new HttpError(413, `Attachments can be at most ${TPL_FILE_MAX / 1024 / 1024} MB each`);
+  if (!(await allow(c.env, 'mail-tpl-file:' + user.id, 60, 3600)))
+    throw new HttpError(429, 'At most 60 uploads per hour');
+  let name = '';
+  try {
+    name = decodeURIComponent(c.req.header('x-file-name') || '');
+  } catch {
+    throw new HttpError(400, 'Invalid file name');
+  }
+  const f = await saveTplFile(c.env.DB, user.name, name, await c.req.arrayBuffer());
+  return c.json({ file: f }, 201);
+});
+// Opened from the template window and the preview; parents receive the files with the e-mail, not through this link
+mail.get('/template-files/:id', async (c) => {
+  need(c, 'configuration', 'V');
+  const f = await readTplFile(c.env.DB, c.req.param('id'));
+  if (!f) throw new HttpError(404, 'File not found');
+  const inline = ['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(f.type);
+  return new Response(f.bytes, {
+    headers: {
+      'content-type': f.type,
+      'content-length': String(f.bytes.length),
+      'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`,
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'",
+      'cache-control': 'private, max-age=3600',
+    },
+  });
+});
+
 // ---------------- individual and bulk e-mail (Leads, Opportunities, Admissions, Students)
 const RESOURCE: Record<string, string> = { lead: 'leads', opp: 'opportunities', student: 'students' };
 mail.post('/compose', async (c) => {
@@ -158,7 +201,7 @@ mail.post('/compose', async (c) => {
     ? { type: b.reply.type as 'lead' | 'student', id: b.reply.id, comm: typeof b.reply.comm === 'string' ? b.reply.comm : undefined, index: Number.isInteger(b.reply.index) ? b.reply.index : undefined }
     : undefined;
   if (b.reply && !rp) throw new HttpError(400, 'The e-mail being answered is not valid');
-  const r = await composeMail(c.env, user, targets, { name: String(b.template || '').slice(0, 80), subject, body, reply: rp });
+  const r = await composeMail(c.env, user, targets, { name: String(b.template || '').slice(0, 80), subject, body, reply: rp, tplId: typeof b.templateId === 'string' ? b.templateId.slice(0, 10) : undefined });
   await dispatch(c.env, wait(c), r.jobs);
   await addAudit(new Repo(c.env.DB, user.name), r.queued > 1 ? 'Bulk e-mail sent' : 'E-mail sent', targets.length === 1 ? targets[0].id : targets.length + ' recipients', `${subject.slice(0, 80)} – ${r.queued} queued, ${r.skipped.length} skipped`);
   return c.json({ ok: true, queued: r.queued, skipped: r.skipped });
