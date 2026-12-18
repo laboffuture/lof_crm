@@ -3,7 +3,9 @@
 //   GET  /api/v1/helpdesk/similar             the same issue at a branch (before raising a new ticket)
 //   POST /api/v1/helpdesk/tickets             raise a ticket
 //   GET  /api/v1/helpdesk/tickets/:id         one ticket with its activity
-//   POST /api/v1/helpdesk/tickets/:id/action  assign, start, hold, resolve, close, reopen, cancel, comment
+//   POST /api/v1/helpdesk/tickets/:id/action  assign (reassign), start, hold, resolve, close, reopen, cancel, recat, comment
+//   POST /api/v1/helpdesk/tickets/:id/files   add an evidence file (raw body, name in x-file-name)
+//   GET  /api/v1/helpdesk/tickets/:id/files/:file  open or download an evidence file
 //   PUT  /api/v1/helpdesk/settings            SLA hours, areas, support teams
 import { Hono, type Context } from 'hono';
 import { requireAuth, need, can, type AppEnv } from '../lib/auth';
@@ -57,6 +59,35 @@ helpdesk.get('/tickets/:id', async (c) => {
 helpdesk.post('/tickets/:id/action', async (c) => {
   const { repo, cfg, perms, v } = await start(c, 'V');
   return c.json(await hd.actOnTicket(repo, cfg, perms, v, c.req.param('id'), await body(c)));
+});
+// Evidence: the file itself is the request body; its name is in x-file-name (URI-encoded)
+helpdesk.post('/tickets/:id/files', async (c) => {
+  const { repo, v } = await start(c, 'V');
+  const size = Number(c.req.header('content-length') || 0);
+  if (size > hd.HD_FILE_MAX) throw new HttpError(413, `Files can be at most ${hd.HD_FILE_MAX / 1024 / 1024} MB`);
+  let name = '';
+  try {
+    name = decodeURIComponent(c.req.header('x-file-name') || '');
+  } catch {
+    throw new HttpError(400, 'Invalid file name');
+  }
+  const f = await hd.addTicketFile(repo, v, c.req.param('id'), name, await c.req.arrayBuffer());
+  return c.json({ file: f }, 201);
+});
+helpdesk.get('/tickets/:id/files/:file', async (c) => {
+  const { repo, v } = await start(c, 'V');
+  const { f, bytes, inline } = await hd.readTicketFile(repo, v, c.req.param('id'), c.req.param('file'));
+  return new Response(bytes, {
+    headers: {
+      'content-type': f.type,
+      'content-length': String(bytes.length),
+      'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`,
+      'x-content-type-options': 'nosniff',
+      'content-security-policy':
+        "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'",
+      'cache-control': 'private, max-age=3600',
+    },
+  });
 });
 helpdesk.put('/settings', async (c) => {
   const { repo } = await start(c, 'D');

@@ -64,6 +64,7 @@ function reload(force) {
     applyBootstrap(b, true);
     refreshPaymentLinkProgress();
     safeRender();
+    if (!userIsTyping()) hdPopCheck(); // new helpdesk updates (src/api/live/helpdesk.js)
   });
 }
 function start() {
@@ -77,6 +78,7 @@ function start() {
       lastRouteHash = window.location.hash;
       if (restored) setRoute(restored.page, restored.p);
       render();
+      hdPopCheck(); // helpdesk updates waiting since the last visit (src/api/live/helpdesk.js)
       startTimers();
     })
     .catch(function (e) {

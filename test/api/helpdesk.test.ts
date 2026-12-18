@@ -184,6 +184,112 @@ describe('workflow', () => {
   });
 });
 
+describe('reassign, category change, evidence and notifications', () => {
+  it('reassigns with a reason and tells the new and the old assignee and the requester', async () => {
+    const a = await raise(USERS.priya);
+    const [hassan, khalid] = [await idOf(USERS.hassan), await idOf(USERS.khalid)];
+    await act(USERS.hassan, a.id, { do: 'assign', to: hassan });
+    await act(USERS.hassan, a.id, { do: 'start' });
+    const r = await act(USERS.admin, a.id, { do: 'assign', to: khalid, note: 'Needs a purchase approval' });
+    expect(r.status, r.text).toBe(200);
+    const k = await call(USERS.khalid, 'GET', '/tickets/' + a.id);
+    expect(k.body.ticket).toMatchObject({ asg: khalid, status: 'In progress' });
+    expect(k.body.ticket.act.at(-1).text).toContain('Reassigned from');
+    expect(k.body.ticket.act.at(-1).text).toContain('Needs a purchase approval');
+    expect((await notes(USERS.khalid)).some((x: any) => x.text.includes('assigned to you'))).toBe(true);
+    expect((await notes(USERS.hassan)).some((x: any) => x.text.includes('reassigned to'))).toBe(true);
+    const mine = await notes(USERS.priya);
+    expect(mine.some((x: any) => x.text.includes('now with'))).toBe(true);
+    expect(mine.some((x: any) => x.text.includes('Work started'))).toBe(true);
+    // Nobody is told about their own action
+    expect((await notes(USERS.hassan)).some((x: any) => x.text.includes('Work started'))).toBe(false);
+  });
+
+  it('the person handling it changes the category with a reason; the requester and the new team are told', async () => {
+    await team('Facilities', USERS.fatima);
+    const a = await raise(USERS.priya);
+    const hassan = await idOf(USERS.hassan);
+    await act(USERS.hassan, a.id, { do: 'assign', to: hassan });
+    expect(
+      (await act(USERS.priya, a.id, { do: 'recat', cat: 'fac', sub: 'Electrical / lighting', reason: 'Power' })).status,
+    ).toBe(403);
+    const no = await act(USERS.hassan, a.id, { do: 'recat', cat: 'fac', sub: 'Electrical / lighting', reason: '' });
+    expect(no.body.details.field).toBe('reason');
+    const same = await act(USERS.hassan, a.id, { do: 'recat', cat: 'it', sub: 'Projector / display', reason: 'x y z' });
+    expect(same.body.details.field).toBe('sub');
+    const r = await act(USERS.hassan, a.id, {
+      do: 'recat',
+      cat: 'fac',
+      sub: 'Electrical / lighting',
+      reason: 'The socket has no power, the projector is fine',
+    });
+    expect(r.status, r.text).toBe(200);
+    // Hassan handles Facilities tickets at his branch too, so he keeps it
+    expect(r.body.ticket).toMatchObject({ cat: 'fac', sub: 'Electrical / lighting', asg: hassan });
+    expect(r.body.ticket.act.at(-1).text).toContain('Reason: The socket has no power');
+    const told = await notes(USERS.priya);
+    expect(
+      told.some((x: any) => x.text.includes('category of your helpdesk ticket') && x.text.includes('socket')),
+    ).toBe(true);
+    expect((await notes(USERS.fatima)).some((x: any) => x.text.includes('moved to Facilities'))).toBe(true);
+  });
+
+  it('requester and assignee add evidence; others who may see it can open it, nobody else', async () => {
+    const a = await raise(USERS.priya);
+    const hassan = await idOf(USERS.hassan);
+    await act(USERS.hassan, a.id, { do: 'assign', to: hassan });
+    const up = async (email: string, name: string, raw: string) =>
+      t.call('POST', `/api/v1/helpdesk/tickets/${a.id}/files`, {
+        token: await t.login(email),
+        raw,
+        headers: { 'content-type': 'application/octet-stream', 'x-file-name': encodeURIComponent(name) },
+      });
+    const one = await up(USERS.priya, 'photo of screen.png', 'PNGDATA');
+    expect(one.status, one.text).toBe(201);
+    expect(one.body.file).toMatchObject({ name: 'photo of screen.png', type: 'image/png', size: 7 });
+    expect((await up(USERS.hassan, 'job sheet.pdf', 'PDFDATA')).status).toBe(201);
+    expect((await up(USERS.priya, 'run.exe', 'MZ')).body.details.field).toBe('file');
+    expect((await up(USERS.fatima, 'x.png', 'x')).status).toBe(404); // cannot see the ticket
+    expect((await notes(USERS.hassan)).some((x: any) => x.text.includes('added evidence'))).toBe(true);
+    expect((await notes(USERS.priya)).some((x: any) => x.text.includes('job sheet.pdf'))).toBe(true);
+
+    const tk = (await call(USERS.khalid, 'GET', '/tickets/' + a.id)).body.ticket;
+    expect(tk.files.map((f: any) => f.name)).toEqual(['photo of screen.png', 'job sheet.pdf']);
+    expect((await call(USERS.khalid, 'GET')).body.tickets.find((x: any) => x.id === a.id).nf).toBe(2);
+    const get = async (email: string, id: string) =>
+      t.call('GET', `/api/v1/helpdesk/tickets/${a.id}/files/${id}`, { token: await t.login(email) });
+    const img = await get(USERS.khalid, tk.files[0].id);
+    expect(img.status).toBe(200);
+    expect(img.text).toBe('PNGDATA');
+    expect(img.headers.get('content-type')).toBe('image/png');
+    expect(img.headers.get('x-content-type-options')).toBe('nosniff');
+    expect((await get(USERS.fatima, tk.files[0].id)).status).toBe(404);
+
+    // Closed: no more files
+    await act(USERS.hassan, a.id, { do: 'start' });
+    await act(USERS.hassan, a.id, { do: 'resolve', root: 'Wear & tear', note: 'Fixed' });
+    await act(USERS.priya, a.id, { do: 'close' });
+    expect((await up(USERS.priya, 'late.png', 'x')).status).toBe(409);
+  });
+
+  it('stores a large file in parts and gives it back whole', async () => {
+    const a = await raise(USERS.priya);
+    const big = 'a'.repeat(2_500_000);
+    const r = await t.call('POST', `/api/v1/helpdesk/tickets/${a.id}/files`, {
+      token: await t.login(USERS.priya),
+      raw: big,
+      headers: { 'content-type': 'application/octet-stream', 'x-file-name': 'log.txt' },
+    });
+    expect(r.status, r.text).toBe(201);
+    expect(await t.sql('SELECT n FROM ticket_file_parts WHERE file=? ORDER BY n', r.body.file.id)).toHaveLength(3);
+    const back = await t.call('GET', `/api/v1/helpdesk/tickets/${a.id}/files/${r.body.file.id}`, {
+      token: await t.login(USERS.priya),
+    });
+    expect(back.text.length).toBe(2_500_000);
+    expect(back.headers.get('content-disposition')).toMatch(/^attachment/);
+  });
+});
+
 describe('settings', () => {
   it('only for Management and System Administrator; checks the hours', async () => {
     expect((await call(USERS.hassan, 'PUT', '/settings', {})).status).toBe(403);

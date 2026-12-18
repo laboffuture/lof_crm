@@ -46,6 +46,7 @@ const newHd = (user) => ({
   f: { quick: 'open', q: '', branch: '', cat: '', status: '' },
   rep: { days: 30, branch: '', cat: '', table: {} },
   draft: hdDraft(),
+  pick: [], // evidence files chosen on the raise form (File objects)
   sim: { key: '', data: null },
   busy: false,
   cur: null, // the open ticket: { id, t, assignees, mode, text, error }
@@ -520,7 +521,7 @@ PAGES.hdTickets = (rt) => {
         {
           h: 'Subject',
           f: (t) =>
-            `<b>${esc(t.title)}</b><div class="muted xs">${esc(hdCat(t.cat).name)} › ${esc(t.sub)} · ${esc(t.byName)}</div>`,
+            `<b>${esc(t.title)}</b><div class="muted xs">${esc(hdCat(t.cat).name)} › ${esc(t.sub)} · ${esc(t.byName)}${t.nf ? ` · ${t.nf} file${t.nf > 1 ? 's' : ''}` : ''}</div>`,
           s: (t) => t.title.toLowerCase(),
         },
         {
@@ -636,7 +637,7 @@ PAGES.hdRaise = () => {
     ['slow', 'Slowing me down', 'I can work around it for now'],
     ['minor', 'Minor', 'Cosmetic, or it can wait'],
   ];
-  const form = `<form data-submit="hdRaise" novalidate><div class="fgrid">${F('Category', 'cat', { id: 'hd_cat', opts: hdCatList(), blank: 'Select a category', v: u.cat, req: 1, chg: 'hdDraft' })}${F('Sub-category', 'sub', { id: 'hd_sub', opts: c ? c.subs : [], blank: c ? 'Select a sub-category' : 'Choose a category first', v: u.sub, req: 1, dis: !c, chg: 'hdDraft' })}${F('Branch', 'branch', { id: 'hd_branch', opts: HD.data.branches.map((x) => [x.id, x.name]), v: u.branch, req: 1, chg: 'hdDraft' })}${F('Area in the branch', 'area', { id: 'hd_area', opts: b.areas, v: u.area, req: 1, chg: 'hdDraft' })}<div class="f full"><label>How much does this affect your work?</label><div class="hdopts">${impact.map(([k, t, s]) => `<label class="chk hdopt"><input type="radio" name="impact" value="${k}" data-change="hdDraft"${u.impact === k ? ' checked' : ''}> <span><b>${t}</b><br><span class="muted xs">${s}</span></span></label>`).join('')}</div></div>${F('Subject', 'title', { id: 'hd_title', v: u.title, req: 1, full: 1, inp: 'hdText', ph: 'Short summary, e.g. Projector not working in Lab 2' })}${F('What happened', 'desc', { id: 'hd_desc', t: 'textarea', rows: 4, v: u.desc, req: 1, full: 1, inp: 'hdText', ph: 'What did you see, when did it start, what have you tried?' })}${F('Asset or workstation tag', 'asset', { id: 'hd_asset', v: u.asset, inp: 'hdText', ph: 'Optional, e.g. WS-014' })}</div><div class="row" style="margin-top:14px"><button class="btn primary" type="submit"${HD.busy ? ' disabled' : ''}>${HD.busy ? 'Saving…' : 'Submit ticket'}</button><button class="btn" type="button" data-act="hdClear">Clear</button></div></form>`;
+  const form = `<form data-submit="hdRaise" novalidate><div class="fgrid">${F('Category', 'cat', { id: 'hd_cat', opts: hdCatList(), blank: 'Select a category', v: u.cat, req: 1, chg: 'hdDraft' })}${F('Sub-category', 'sub', { id: 'hd_sub', opts: c ? c.subs : [], blank: c ? 'Select a sub-category' : 'Choose a category first', v: u.sub, req: 1, dis: !c, chg: 'hdDraft' })}${F('Branch', 'branch', { id: 'hd_branch', opts: HD.data.branches.map((x) => [x.id, x.name]), v: u.branch, req: 1, chg: 'hdDraft' })}${F('Area in the branch', 'area', { id: 'hd_area', opts: b.areas, v: u.area, req: 1, chg: 'hdDraft' })}<div class="f full"><label>How much does this affect your work?</label><div class="hdopts">${impact.map(([k, t, s]) => `<label class="chk hdopt"><input type="radio" name="impact" value="${k}" data-change="hdDraft"${u.impact === k ? ' checked' : ''}> <span><b>${t}</b><br><span class="muted xs">${s}</span></span></label>`).join('')}</div></div>${F('Subject', 'title', { id: 'hd_title', v: u.title, req: 1, full: 1, inp: 'hdText', ph: 'Short summary, e.g. Projector not working in Lab 2' })}${F('What happened', 'desc', { id: 'hd_desc', t: 'textarea', rows: 4, v: u.desc, req: 1, full: 1, inp: 'hdText', ph: 'What did you see, when did it start, what have you tried?' })}${F('Asset or workstation tag', 'asset', { id: 'hd_asset', v: u.asset, inp: 'hdText', ph: 'Optional, e.g. WS-014' })}<div class="f full"><label>Evidence <span class="muted xs">optional · photos, PDF, documents or a short video, up to ${HD_FILE_MB} MB each</span></label>${hdPicker('hdPick', 'Choose files')}${HD.pick.length ? `<div class="hdpicked">${HD.pick.map((f, i) => `<span class="chip on">${esc(f.name)} <span class="muted xs">${hdSize(f.size)}</span> <a tabindex="0" data-act="hdUnpick" data-i="${i}" aria-label="Remove ${esc(f.name)}">×</a></span>`).join('')}</div>` : ''}</div></div><div class="row" style="margin-top:14px"><button class="btn primary" type="submit"${HD.busy ? ' disabled' : ''}>${HD.busy ? 'Saving…' : 'Submit ticket'}</button><button class="btn" type="button" data-act="hdClear">Clear</button></div></form>`;
   const p = c && hdPrio(u.cat, u.impact);
   const side = c
     ? dl([
@@ -668,6 +669,66 @@ INP.hdText = (el) => {
 };
 ACT.hdClear = () => {
   HD.draft = hdDraft();
+  HD.pick = [];
+  render();
+};
+/* ---------- evidence files ---------- */
+const HD_FILE_MB = 10;
+const HD_ACCEPT = '.jpg,.jpeg,.png,.webp,.gif,.heic,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.mp4,.mov';
+const hdSize = (n) =>
+  n < 1024 * 1024 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1024 / 1024).toFixed(1) + ' MB';
+const hdPicker = (chg, label) =>
+  `<label class="btn sm hdpick">${ic('file')} ${label}<input type="file" multiple accept="${HD_ACCEPT}" data-change="${chg}" aria-label="${esc(label)}"></label>`;
+/** Files the browser can check before sending: the type by its extension, and the size. */
+function hdCheckFiles(list) {
+  const ok = [];
+  for (const f of list) {
+    const ext = (f.name.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
+    if (!HD_ACCEPT.split(',').includes('.' + ext)) toast(f.name + ': this kind of file cannot be attached', 'err');
+    else if (f.size > HD_FILE_MB * 1024 * 1024) toast(f.name + ': larger than ' + HD_FILE_MB + ' MB', 'err');
+    else if (!f.size) toast(f.name + ': the file is empty', 'err');
+    else ok.push(f);
+  }
+  return ok;
+}
+const hdFileUrl = (tid, fid) =>
+  API + '/helpdesk/tickets/' + encodeURIComponent(tid) + '/files/' + encodeURIComponent(fid);
+/** One file as the request body; its name in a header. */
+function hdUpload(tid, file) {
+  return fetch(API + '/helpdesk/tickets/' + encodeURIComponent(tid) + '/files', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/octet-stream',
+      'x-lof-csrf': '1',
+      'x-file-name': encodeURIComponent(file.name),
+    },
+    credentials: 'same-origin',
+    body: file,
+  }).then(async (r) => {
+    const j = await r.json().catch(() => null);
+    if (!r.ok) throw new Error((j && j.error) || 'Upload failed (' + r.status + ')');
+    return j.file;
+  });
+}
+/** Sends the files one after the other; says which did not arrive. */
+async function hdUploadAll(tid, files) {
+  let sent = 0;
+  for (const f of files) {
+    try {
+      await hdUpload(tid, f);
+      sent++;
+    } catch (e) {
+      toast(f.name + ': ' + e.message, 'err');
+    }
+  }
+  return sent;
+}
+CHG.hdPick = (el) => {
+  HD.pick = [...HD.pick, ...hdCheckFiles([...el.files])].slice(0, 20);
+  render();
+};
+ACT.hdUnpick = (d) => {
+  HD.pick.splice(+d.i, 1);
   render();
 };
 /** Sends a new ticket. The same key again (a second click, a lost answer) never makes a second ticket. */
@@ -676,9 +737,22 @@ function hdSend(body) {
   st.busy = true;
   return req('POST', '/helpdesk/tickets', body)
     .then(async (r) => {
+      // Evidence chosen on the form follows the ticket
+      const files = body.problem ? [] : st.pick;
+      if (files.length) {
+        const sent = await hdUploadAll(r.ticket.id, files);
+        if (sent)
+          toast(
+            sent + ' of ' + files.length + ' files attached to ' + r.ticket.id,
+            sent === files.length ? 'ok' : 'err',
+          );
+      }
       st.busy = false;
       if (HD !== st || !S) return;
-      if (!body.problem) st.draft = hdDraft();
+      if (!body.problem) {
+        st.draft = hdDraft();
+        st.pick = [];
+      }
       st.sim = { key: '', data: null };
       Object.assign(st.f, { quick: 'raised', q: '', status: '', branch: '', cat: '' });
       toast(r.ticket.id + ' raised for ' + hdCat(r.ticket.cat).team, 'ok');
@@ -753,6 +827,7 @@ MODALS.hdTicket = () => {
       acts.push(run(t.status === 'On hold' ? 'Resume work' : 'Start work', 'start', 'primary'));
     if (t.status === 'In progress') acts.push(mode('Resolve', 'resolve', 'primary'));
     if (['Assigned', 'In progress', 'Reopened'].includes(t.status)) acts.push(mode('Put on hold', 'hold'));
+    acts.push(mode(t.asg ? 'Reassign' : 'Assign to…', 'reassign'), mode('Change category', 'recat'));
   }
   if ((own || t.mine) && t.status === 'Resolved')
     acts.push(
@@ -771,14 +846,49 @@ MODALS.hdTicket = () => {
       }),
     reopen: () => F('What is still wrong?', 'text', { id: 'hd_text', t: 'textarea', req: 1 }),
     cancel: () => '<p class="sm">Cancel this ticket? It cannot be opened again.</p>',
+    reassign: () =>
+      `<div class="fgrid">${F('Give the ticket to', 'to', {
+        id: 'hd_to',
+        opts: c.assignees
+          .filter((a) => a.id !== t.asg)
+          .map((a) => [a.id, a.name + (a.team ? ' · ' + hdCat(t.cat).team : a.role ? ' · ' + a.role : '')]),
+        blank: 'Select a person',
+        req: 1,
+        full: 1,
+        help: 'Members of ' + esc(hdCat(t.cat).team) + ' first, then others allowed to handle this ticket.',
+      })}${F('Reason or handover note', 'note', { id: 'hd_why', full: 1, ph: 'Optional, e.g. needs a purchase approval' })}</div>`,
+    recat: () => {
+      const rc = c.rc,
+        rcCat = rc.cat ? hdCat(rc.cat) : null;
+      return `<div class="fgrid">${F('New category', 'cat', { id: 'hd_rccat', opts: hdCatList(), v: rc.cat, req: 1, chg: 'hdRc' })}${F('New sub-category', 'sub', { id: 'hd_rcsub', opts: rcCat ? rcCat.subs : [], blank: 'Select a sub-category', v: rc.sub, req: 1, chg: 'hdRc' })}${F('Why does the category change?', 'reason', { id: 'hd_rcwhy', t: 'textarea', rows: 2, v: rc.why, req: 1, full: 1, inp: 'hdRcWhy', help: 'The requester is told the new category and this reason.' + (rcCat && rcCat.team !== hdCat(t.cat).team ? ' The ticket moves to ' + esc(rcCat.team) + '.' : '') })}</div>`;
+    },
   }[c.mode];
-  const okText = { resolve: 'Mark resolved', hold: 'Put on hold', reopen: 'Reopen ticket', cancel: 'Yes, cancel it' }[
-    c.mode
-  ];
-  const people = [
-    ...(t.asg && !c.assignees.some((a) => a.id === t.asg) ? [{ id: t.asg, name: t.asgName }] : []),
-    ...c.assignees,
-  ];
+  const okText = {
+    resolve: 'Mark resolved',
+    hold: 'Put on hold',
+    reopen: 'Reopen ticket',
+    cancel: 'Yes, cancel it',
+    reassign: 'Reassign',
+    recat: 'Change category',
+  }[c.mode];
+  const files = t.files || [],
+    addFiles = (own || t.mine) && (live || t.status === 'Resolved');
+  const fileOf = (id) => files.find((f) => f.id === id);
+  const fileLink = (f, inner) =>
+    `<a href="${hdFileUrl(t.id, f.id)}" target="_blank" rel="noopener" title="${esc(f.name)}">${inner}</a>`;
+  const evidence =
+    `<div class="sec">Evidence${files.length ? ' (' + files.length + ')' : ''}</div>` +
+    (files.length
+      ? `<div class="hdfiles">${files
+          .map(
+            (f) =>
+              `<div class="hdfile">${fileLink(f, /^image\/(jpeg|png|webp|gif)$/.test(f.type) ? `<img src="${hdFileUrl(t.id, f.id)}" alt="" loading="lazy">` : `<span class="hdfic">${ic('file')}<b>${esc((f.name.split('.').pop() || '').toUpperCase())}</b></span>`)}<div>${fileLink(f, esc(f.name))}<div class="muted xs">${hdSize(f.size)} · ${esc(f.byName)} · ${rel(f.at)}</div></div></div>`,
+          )
+          .join('')}</div>`
+      : `<p class="muted sm">No files yet.</p>`) +
+    (addFiles
+      ? `<div class="row">${hdPicker('hdAddFile', HD.busy ? 'Uploading…' : 'Add evidence')}<span class="muted xs">Photos, PDF, documents or a short video, up to ${HD_FILE_MB} MB each. Everyone on this ticket is told.</span></div>`
+      : '');
   return {
     title: t.id + ' · ' + t.title,
     size: 'lg',
@@ -791,19 +901,15 @@ MODALS.hdTicket = () => {
         ['Location', esc(branchName(t.branch) + ', ' + t.area)],
         ['Raised by', esc(t.byName + ' · ' + t.byRole) + ' · ' + fDT(t.at)],
         ['Resolve by', fDT(new Date(hdDue(t)).toISOString())],
-        [
-          'Assignee',
-          t.mine && live
-            ? `<select data-change="hdAssign" aria-label="Assignee"><option value="">Unassigned</option>${people.map((a) => `<option value="${esc(a.id)}"${a.id === t.asg ? ' selected' : ''}>${esc(a.name + (a.team ? ' · ' + hdCat(t.cat).team : a.role ? ' · ' + a.role : ''))}</option>`).join('')}</select>`
-            : esc(t.asgName || 'Unassigned'),
-        ],
+        ['Assignee', t.asg ? esc(t.asgName) : '<span class="faint">Unassigned</span>'],
         ['Root cause', esc(t.root)],
         ...(t.asset ? [['Asset tag', esc(t.asset)]] : []),
       ]) +
       (sub
         ? `<div class="hdsub">${sub()}<div class="row" style="margin-top:10px">${b(okText, 'hdDo', c.mode === 'cancel' ? 'danger' : 'primary', `data-do="${c.mode}"`)}${mode('Back', '')}</div></div>`
         : `<div class="row" style="margin-top:12px">${acts.join('')}</div>`) +
-      `<div class="sec">Activity</div><ul class="hdtl">${t.act.map((e) => `<li class="${e.type}"><div><b>${esc(e.name)}</b> <span class="muted xs">${fDT(e.at)}</span>${e.type === 'note' ? ' ' + bdg('Internal', 'warn') : ''}</div><div class="hdtext">${esc(e.text)}</div></li>`).join('')}</ul>` +
+      evidence +
+      `<div class="sec">Activity</div><ul class="hdtl">${t.act.map((e) => `<li class="${e.type}"><div><b>${esc(e.name)}</b> <span class="muted xs">${fDT(e.at)}</span>${e.type === 'note' ? ' ' + bdg('Internal', 'warn') : ''}</div><div class="hdtext">${e.type === 'file' && fileOf(e.file) ? 'Evidence added: ' + fileLink(fileOf(e.file), esc(fileOf(e.file).name)) : esc(e.text)}</div></li>`).join('')}</ul>` +
       (live || t.status === 'Resolved'
         ? `<div class="f"><label for="hd_comment">Add a comment</label><textarea id="hd_comment" rows="2" data-input="hdComment" placeholder="Update, question or extra detail">${esc(c.text)}</textarea></div><div class="row" style="margin-top:8px">${run('Post comment', 'comment')}${t.mine ? '<label class="chk"><input type="checkbox" id="hd_internal"> <span>Internal note, hidden from the requester</span></label>' : ''}</div>`
         : ''),
@@ -814,13 +920,47 @@ INP.hdComment = (el) => {
 };
 ACT.hdMode = (d) => {
   HD.cur.mode = d.m;
+  if (d.m === 'recat') HD.cur.rc = { cat: HD.cur.t.cat, sub: '', why: '' };
   render();
 };
-CHG.hdAssign = (el) => hdAct({ do: 'assign', to: el.value });
+CHG.hdRc = (el) => {
+  const rc = HD.cur.rc;
+  rc[el.name] = el.value;
+  if (el.name === 'cat') rc.sub = '';
+  render();
+};
+INP.hdRcWhy = (el) => {
+  HD.cur.rc.why = el.value;
+};
+CHG.hdAddFile = async (el) => {
+  const st = HD,
+    id = st.cur?.id,
+    files = hdCheckFiles([...el.files]);
+  if (!id || !files.length || st.busy) return;
+  st.busy = true;
+  render();
+  const sent = await hdUploadAll(id, files);
+  st.busy = false;
+  if (HD !== st || !S) return;
+  if (sent) toast(sent === 1 ? 'Evidence added' : sent + ' files added', 'ok');
+  // The ticket again, with its files and the activity entry
+  req('GET', '/helpdesk/tickets/' + encodeURIComponent(id))
+    .then((r) => {
+      if (st.cur?.id === id) hdShow(r);
+    })
+    .catch((e) => toast(e.message, 'err'))
+    .finally(() => {
+      if (HD === st && S) render();
+    });
+};
 ACT.hdDo = (d) => {
   const val = (id) => document.getElementById(id)?.value || '';
+  // An empty choice would mean "unassign" to the server
+  if (d.do === 'reassign' && !val('hd_to')) return setErr(document.querySelector('.modal'), 'to', 'Select a person');
   const body = {
     assignMe: () => ({ do: 'assign', to: S.user }),
+    reassign: () => ({ do: 'assign', to: val('hd_to'), note: val('hd_why') }),
+    recat: () => ({ do: 'recat', cat: HD.cur.rc.cat, sub: HD.cur.rc.sub, reason: HD.cur.rc.why }),
     resolve: () => ({ do: 'resolve', root: val('hd_root'), note: val('hd_note') }),
     hold: () => ({ do: 'hold', reason: val('hd_reason') }),
     reopen: () => ({ do: 'reopen', text: val('hd_text') }),
@@ -935,3 +1075,53 @@ SUB.hdSettings = (d, f) => {
       else toast(e.message, 'err');
     });
 };
+
+/* ---------- pop-up: helpdesk updates waiting for this user ---------- */
+// Shown when the CRM opens, and when new updates arrive with the background refresh (src/api/load.js). Each update
+// pops up once per sign-in; "Later" leaves it unread under Notifications.
+const HD_POP = { user: '', seen: new Set(), ids: [] };
+const hdPopList = () => HD_POP.ids.map((id) => S.notifs.find((n) => n.id === id)).filter((n) => n && !n.read);
+function hdPopCheck() {
+  if (!S || S.modal || !can('helpdesk', 'V')) return;
+  if (HD_POP.user !== S.user) Object.assign(HD_POP, { user: S.user, seen: new Set(), ids: [] });
+  const fresh = visNotifs().filter((n) => n.type === 'helpdesk' && !n.read && !HD_POP.seen.has(n.id));
+  if (!fresh.length) return;
+  fresh.forEach((n) => HD_POP.seen.add(n.id));
+  HD_POP.ids = fresh.map((n) => n.id);
+  openModal('hdPop');
+}
+MODALS.hdPop = () => {
+  const list = hdPopList(),
+    show = list.slice(0, 8);
+  return {
+    title: 'Helpdesk updates',
+    body: list.length
+      ? `<p class="muted sm" style="margin-top:0">${list.length === 1 ? 'An update on a ticket you are part of.' : list.length + ' updates on tickets you are part of.'}</p>${show
+          .map(
+            (n) =>
+              `<div class="nt un"><span class="sv ${n.sev === 'info' ? '' : n.sev}"></span><div style="flex:1;min-width:0"><div>${esc(n.text)}</div><div class="muted xs">${fDT(n.at)} · ${rel(n.at)}</div></div><button class="btn sm primary" data-act="hdPopOpen" data-id="${esc(n.id)}">Open</button></div>`,
+          )
+          .join(
+            '',
+          )}${list.length > show.length ? `<p class="muted xs">And ${list.length - show.length} more under Notifications.</p>` : ''}`
+      : emptyBox('All caught up', 'Nothing new on your tickets.'),
+    foot: `<button class="btn" data-act="hdPopLater">Later</button><button class="btn primary" data-act="hdPopRead">Mark all as read</button>`,
+  };
+};
+Object.assign(ACT, {
+  hdPopOpen(d) {
+    const n = S.notifs.find((x) => x.id === d.id);
+    if (!n) return;
+    n.read = true;
+    S.modal = null;
+    go('hdTickets', { open: n.route?.open });
+  },
+  hdPopLater() {
+    closeModal();
+  },
+  hdPopRead() {
+    hdPopList().forEach((n) => (n.read = true));
+    closeModal();
+    toast('Helpdesk updates marked as read', 'ok');
+  },
+});

@@ -1351,6 +1351,72 @@ html[data-theme='dark'] .step div.on {
 .hdtl li.note {
   border-color: var(--warn);
 }
+.hdtl li.file {
+  border-color: var(--ok);
+}
+/* evidence files */
+.hdpick {
+  position: relative;
+  cursor: pointer;
+}
+/* the file input stays in the tab order (keyboard and screen readers) but is not drawn */
+.hdpick input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+}
+.hdpick:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.hdpicked {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.hdpicked a {
+  margin-left: 2px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.hdfiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.hdfile {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.hdfile > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.hdfile img,
+.hdfic {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: var(--panel2);
+}
+.hdfic {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  color: var(--muted);
+  font-size: 10px;
+}
 .hdteam {
   padding: 8px 0;
   border-bottom: 1px solid var(--line2);
