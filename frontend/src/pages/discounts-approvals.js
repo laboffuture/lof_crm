@@ -136,7 +136,12 @@ PAGES.discountReq = () => {
           { h: 'Decision remarks', f: (a) => esc(a.decision ? a.decision.remarks : '') },
         ],
         as,
-        { ps: 8, row: (a) => `data-act="apDetail" data-id="${a.id}"`, et: 'No requests' },
+        {
+          ps: 8,
+          fx: [{ h: 'Requested on', f: (a) => fDT(a.at) }],
+          row: (a) => `data-act="apDetail" data-id="${a.id}"`,
+          et: 'No requests',
+        },
       ),
       { np: 1 },
     ) +
@@ -177,11 +182,21 @@ PAGES.discountQueue = () => {
               },
               { h: 'Request', f: (a) => apInfo(a) },
               { h: 'Reason', f: (a) => esc(a.reason) },
-              { h: 'Requested by', f: (a) => esc(staffName(a.by)) + '<div class="muted xs">' + fDT(a.at) + '</div>' },
+              {
+                h: 'Requested by',
+                dh: 'Requested on',
+                f: (a) => esc(staffName(a.by)) + '<div class="muted xs">' + fDT(a.at) + '</div>',
+              },
               { h: '', f: (a) => apBtns(a) },
             ],
             as,
-            { all: 1 },
+            {
+              all: 1,
+              fx: [
+                { h: 'Branch', f: (a) => esc(branchName(a.branch)) },
+                { h: 'Programme', f: (a) => esc(PNAME(oppById(a.payload.opp).prog)) },
+              ],
+            },
           )
         : emptyBox('Queue is clear', 'No exceptional discounts are waiting.'),
       { np: 1 },
@@ -304,10 +319,15 @@ PAGES.approvals = () => {
             },
             { h: 'Summary', f: (a) => esc(a.summary) + '<div class="muted xs">' + esc(apInfo(a)) + '</div>' },
             { h: 'Reason', f: (a) => esc(a.reason) },
-            { h: 'Branch', f: (a) => esc(branchName(a.branch)) },
-            { h: 'Requested by', f: (a) => esc(staffName(a.by)) + '<div class="muted xs">' + fDT(a.at) + '</div>' },
+            { h: 'Branch', nf: 1, f: (a) => esc(branchName(a.branch)) },
+            {
+              h: 'Requested by',
+              nf: 1,
+              dh: 'Requested on',
+              f: (a) => esc(staffName(a.by)) + '<div class="muted xs">' + fDT(a.at) + '</div>',
+            },
             { h: 'Approver', f: (a) => esc(a.approverRole) },
-            { h: 'Status', f: (a) => stB(a.status) },
+            { h: 'Status', nf: 1, f: (a) => stB(a.status) },
             {
               h: 'Actions',
               f: (a) =>
@@ -353,7 +373,14 @@ PAGES.approvalHistory = () => {
           { h: 'Remarks', f: (r) => esc(r.h.remarks) },
         ],
         rows,
-        { ps: 12, row: (r) => `data-act="apDetail" data-id="${r.a.id}"` },
+        {
+          ps: 12,
+          fx: [
+            { h: 'Branch', f: (r) => esc(branchName(r.a.branch)) },
+            { h: 'Type', f: (r) => esc(r.a.type) },
+          ],
+          row: (r) => `data-act="apDetail" data-id="${r.a.id}"`,
+        },
       ),
       { np: 1 },
     )
@@ -389,9 +416,15 @@ PAGES.transfers = () => {
             f: (a) => esc(branchName(a.payload.from)) + ' → ' + esc(branchName(a.payload.to)),
           },
           { h: 'Reason', f: (a) => esc(a.payload.reason || a.reason) },
-          { h: 'Requested by', f: (a) => esc(staffName(a.by)) + '<div class="muted xs">' + fDT(a.at) + '</div>' },
+          {
+            h: 'Requested by',
+            dh: 'Requested on',
+            f: (a) => esc(staffName(a.by)) + '<div class="muted xs">' + fDT(a.at) + '</div>',
+          },
           {
             h: 'Decision',
+            nf: 1,
+            dh: 'Decided on',
             f: (a) =>
               a.decision
                 ? esc(staffName(a.decision.by)) + '<div class="muted xs">' + fDT(a.decision.at) + '</div>'
@@ -401,7 +434,7 @@ PAGES.transfers = () => {
           { h: '', f: (a) => (a.status === 'Pending' ? apBtns(a) : '') },
         ],
         as,
-        { ps: 10, et: 'No transfers' },
+        { ps: 10, fx: [{ h: 'Branch', f: (a) => esc(branchName(a.payload.from)) }], et: 'No transfers' },
       ),
       { np: 1 },
     )
@@ -414,6 +447,17 @@ ACT.trPick = () => {
 PAGES.reassign = () => {
   const cs = S.staff.filter((s) => s.role === 'Counsellor' && staffBranches(s).some(inScope));
   const un = leadScope().filter((l) => !l.cslr && l.status === 'Open');
+  const unF = listFilter(
+    'unq',
+    [
+      { h: 'Lead', f: (l) => esc([l.student, l.parent, l.id, l.phone].join(' ')) },
+      { h: 'Branch', f: (l) => esc(branchName(l.branch)) },
+      { h: 'Programme', f: (l) => esc(PNAME(l.prog)) },
+      { h: 'Category', f: (l) => esc(l.cat) },
+      { h: 'Enquiry', f: (l) => fDT(l.enq) },
+    ],
+    un,
+  );
   const direct = can('reassignment', 'E');
   const reqs = S.approvals.filter((a) => a.type === 'Counsellor Reassignment' && inScope(a.branch));
   const hist = [];
@@ -469,7 +513,7 @@ PAGES.reassign = () => {
     card(
       'Unassigned queue (' + un.length + ')',
       un.length
-        ? `<div class="list" style="margin:-14px">${un.map((l) => `<div><span><a ${lgo(l.id)}>${esc(l.student)}</a> ${catB(l.cat)}<br><span class="muted xs">${esc(branchName(l.branch))} · ${esc(PNAME(l.prog))} · waiting ${rel(l.enq).replace(' ago', '')}</span></span>${direct || can('reassignment', 'C') ? `<button class="btn sm primary" data-act="mReassign" data-id="${l.id}">Assign</button>` : ''}</div>`).join('')}</div>`
+        ? `${unF.bar ? `<div style="margin:-14px -14px 14px">${unF.bar}</div>` : ''}<div class="list" style="margin:-14px">${unF.rows.map((l) => `<div><span><a ${lgo(l.id)}>${esc(l.student)}</a> ${catB(l.cat)}<br><span class="muted xs">${esc(branchName(l.branch))} · ${esc(PNAME(l.prog))} · waiting ${rel(l.enq).replace(' ago', '')}</span></span>${direct || can('reassignment', 'C') ? `<button class="btn sm primary" data-act="mReassign" data-id="${l.id}">Assign</button>` : ''}</div>`).join('') || '<div class="empty">No leads match the filters.</div>'}</div>`
         : emptyBox('Queue is empty', 'Every open lead has a counsellor.'),
     ) +
     card(
@@ -497,13 +541,20 @@ PAGES.reassign = () => {
           { h: '', f: (a) => (a.status === 'Pending' ? apBtns(a) : '') },
         ],
         reqs,
-        { all: 1, et: 'No requests' },
+        {
+          all: 1,
+          fx: [
+            { h: 'Branch', f: (a) => esc(branchName(a.branch)) },
+            { h: 'Requested on', f: (a) => fDT(a.at) },
+          ],
+          et: 'No requests',
+        },
       ),
       { np: 1 },
     ) +
     '<div style="height:14px"></div>' +
     card(
-      'Assignment history (latest 12)',
+      'Assignment history',
       table(
         'ash',
         [
@@ -514,8 +565,8 @@ PAGES.reassign = () => {
           { h: 'By', f: (r) => esc(r.a.by) },
           { h: 'Reason', f: (r) => esc(r.a.reason) },
         ],
-        hist.slice(0, 12),
-        { all: 1 },
+        hist,
+        { ps: 12, fx: [{ h: 'Branch', f: (r) => esc(branchName(r.l.branch)) }] },
       ),
       { np: 1 },
     )
@@ -575,12 +626,22 @@ PAGES.slaBreaches = () => {
           },
         ],
         rs,
-        { all: 1, row: (l) => lgo(l.id), et: 'No SLA risk', ed: 'All uncalled leads are within SLA.' },
+        {
+          ps: 15,
+          fx: [
+            { h: 'Branch', f: (l) => esc(branchName(l.branch)) },
+            { h: 'Programme', f: (l) => esc(PNAME(l.prog)) },
+            { h: 'Source', f: (l) => esc(l.src) },
+          ],
+          row: (l) => lgo(l.id),
+          et: 'No SLA risk',
+          ed: 'All uncalled leads are within SLA.',
+        },
       ),
       { np: 1 },
     ) +
     '<div style="height:14px"></div>' +
-    card('Overdue follow-ups (' + od.length + ')', table('sbo', taskCols(), od, { all: 1, et: 'None' }), { np: 1 })
+    card('Overdue follow-ups (' + od.length + ')', table('sbo', taskCols(), od, { ps: 15, fx: [{ h: 'Branch', f: (x) => esc(branchName((leadById(x.lead) || {}).branch)) }], et: 'None' }), { np: 1 })
   );
 };
 ACT.escalate = (d) => {

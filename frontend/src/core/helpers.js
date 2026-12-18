@@ -16,13 +16,18 @@ const esc = (s) =>
   );
 const dayKey = (iso) => new Date(iso).toLocaleDateString('en-CA', { timeZone: TZ });
 let TODAY = dayKey(NOW.toISOString());
-const fD = (i) =>
-  i ? new Date(i).toLocaleDateString('en-GB', { timeZone: TZ, day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+let dateTap = null; // while a list looks for the date of a cell (ui/table-filter.js): the dates it formats
+const fD = (i) => {
+  if (!i) return '—';
+  if (dateTap) dateTap.push(i);
+  return new Date(i).toLocaleDateString('en-GB', { timeZone: TZ, day: '2-digit', month: 'short', year: 'numeric' });
+};
 const fT = (i) => new Date(i).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit' });
 const fDT = (i) => (i ? fD(i).slice(0, 6) + ', ' + fT(i) : '—');
 const nowIso = () => (window.LOF_API ? new Date() : NOW).toISOString();
 function rel(i) {
   if (!i) return '—';
+  if (dateTap) dateTap.push(i);
   const m = Math.round((NOW - new Date(i)) / 6e4),
     a = Math.abs(m);
   const s = a < 60 ? a + ' min' : a < 1440 ? Math.round(a / 60) + ' h' : Math.round(a / 1440) + ' d';

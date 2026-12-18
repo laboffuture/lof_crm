@@ -18,12 +18,29 @@ const oppFee = (o) => {
 const oppProb = (o) => (S.cfg.life.oppStages.find((s) => s.n === o.stage) || { p: 0 }).p;
 const OGO = (o) => goA('opp', { id: o.id });
 PAGES.opps = () => {
-  const os = visOpps(),
-    v = S.oppView || 'table';
-  const q = leadScope().filter((l) => l.stage === 'Qualified' && l.status === 'Open');
+  const v = S.oppView || 'table',
+    all = visOpps(),
+    ql = leadScope().filter((l) => l.stage === 'Qualified' && l.status === 'Open');
+  const bf =
+    v === 'board'
+      ? listFilter(
+          'oppsBoard',
+          [
+            { h: 'Prospect', f: (x) => esc([x.student, x.parent, x.id].join(' ')) },
+            { h: 'Branch', f: (x) => esc(branchName(x.branch)) },
+            { h: 'Programme', f: (x) => esc(PNAME(x.prog)) },
+            { h: 'Counsellor', f: (x) => esc(staffName(x.cslr)) },
+            { h: 'Created', f: (x) => fDT(x.hist ? x.hist[0]?.at : x.enq) },
+          ],
+          [...all, ...ql],
+        )
+      : { bar: '', rows: [] };
+  const on = new Set(bf.rows),
+    os = v === 'board' ? all.filter((o) => on.has(o)) : all,
+    q = ql.filter((l) => on.has(l));
   const cols = S.cfg.life.oppStages.map((s) => s.n);
   const g = (c) => os.filter((o) => o.stage === c);
-  const board = `<div class="kb">${[
+  const board = `${bf.bar ? `<div class="card" style="margin-bottom:12px">${bf.bar}</div>` : ''}<div class="kb">${[
     `<div class="kcol"><h4><span>Qualified leads</span><span>${q.length}</span></h4><div class="kl">${q.map((l) => `<div class="kc" ${can('opportunities', 'C') ? `draggable="true" data-drag="L:${l.id}"` : ''} ${lgo(l.id)}><div class="n">${esc(l.student)}</div><div class="muted sm">${esc(PNAME(l.prog))} · ${esc(branchName(l.branch))}</div><div class="row" style="margin-top:6px">${catB(l.cat)}<button class="btn sm" data-act="startConvert" data-id="${l.id}">Convert</button></div></div>`).join('') || '<div class="muted xs" style="padding:8px">No qualified leads waiting</div>'}</div></div>`,
   ]
     .concat(
@@ -80,7 +97,7 @@ PAGES.opps = () => {
         { h: 'Next action', f: (o) => esc(o.next || o.lost) },
       ],
       os,
-      { ps: 12, row: OGO },
+      { ps: 12, fx: [{ h: 'Created', f: (o) => fDT(o.hist?.[0]?.at) }], row: OGO },
     ),
     { np: 1 },
   );
@@ -138,7 +155,12 @@ PAGES.lostOpps = () => {
           { h: 'Lost reason', f: (o) => esc(o.lost) },
         ],
         os,
-        { all: 1, row: OGO, et: 'No lost opportunities' },
+        {
+          ps: 15,
+          fx: [{ h: 'Lost on', f: (o) => fDT(o.hist?.[o.hist.length - 1]?.at) }],
+          row: OGO,
+          et: 'No lost opportunities',
+        },
       ),
       { np: 1 },
     ) +
@@ -155,7 +177,14 @@ PAGES.lostOpps = () => {
           { h: 'Reason', f: (l) => esc(l.lostReason) },
         ],
         ll,
-        { all: 1, et: 'None' },
+        {
+          ps: 15,
+          fx: [
+            { h: 'Enquiry', f: (l) => fDT(l.enq) },
+            { h: 'Source', f: (l) => esc(l.src) },
+          ],
+          et: 'None',
+        },
       ),
       { np: 1 },
     )

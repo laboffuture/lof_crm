@@ -29,7 +29,7 @@ PAGES.tasks = (rt) => {
         'tasks' + tab,
         taskCols(),
         sets[tab].sort((a, b) => new Date(a.due) - new Date(b.due)),
-        { ps: 12, et: tab === 'overdue' ? 'Nothing overdue' : 'No tasks here', ed: 'Great – you are up to date.' },
+        { ps: 12, fx: [{ h: 'Branch', f: (x) => esc(branchName((leadById(x.lead) || {}).branch)) }], et: tab === 'overdue' ? 'Nothing overdue' : 'No tasks here', ed: 'Great – you are up to date.' },
       ),
       { np: 1 },
     )
@@ -126,7 +126,7 @@ PAGES.calls = (rt) => {
         'calls',
         [
           { h: 'Date / time', f: (c) => fDT(c.at), s: (c) => c.at },
-          { h: 'Direction', f: (c) => esc(c.dir), s: (c) => c.dir },
+          { h: 'Direction', nf: 1, f: (c) => esc(c.dir), s: (c) => c.dir },
           {
             h: 'Lead',
             f: (c) => {
@@ -142,7 +142,15 @@ PAGES.calls = (rt) => {
           { h: 'Recording / notes', f: (c) => esc(c.rec || c.notes) + (c.sim ? ' ' + SIMTAG : '') },
         ],
         cs,
-        { ps: 12, row: (c) => lgo(c.lead) },
+        {
+          ps: 12,
+          fx: [
+            { h: 'Branch', f: (x) => esc(branchName((leadById(x.lead) || {}).branch)) },
+            { h: 'Counsellor', f: (c) => esc(staffName(c.by)) },
+            { h: 'Parent', f: (c) => esc((leadById(c.lead) || {}).parent) },
+          ],
+          row: (c) => lgo(c.lead),
+        },
       ),
       { np: 1 },
     )

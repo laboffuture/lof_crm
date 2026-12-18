@@ -126,7 +126,7 @@ PAGES.leads = (rt) => {
     : '';
   const view =
     S.lfView === 'table'
-      ? `<div class="card">${tbar}${bulk}${table('leads', cols, ls, { ps: 10, row: (l) => lgo(l.id), et: 'No leads match', ed: p === 'unassigned' ? 'Every open lead has a counsellor.' : 'Clear a filter or create a new lead.' })}</div>`
+      ? `<div class="card">${tbar}${bulk}${table('leads', cols, ls, { ps: 10, flt: 0, row: (l) => lgo(l.id), et: 'No leads match', ed: p === 'unassigned' ? 'Every open lead has a counsellor.' : 'Clear a filter or create a new lead.' })}</div>`
       : kanbanLeads(ls, tbar);
   const caps = S.cfg.sources.filter((s) => s.en && ['Website', 'Facebook', 'Instagram', 'WhatsApp'].includes(s.n));
   return (

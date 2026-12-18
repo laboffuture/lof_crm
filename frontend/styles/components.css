@@ -1028,3 +1028,20 @@ html[data-theme='dark'] .step div.on {
 .hide {
   display: none !important;
 }
+/* Filters above a list */
+.tb.tf {
+  gap: 8px 10px;
+}
+.tf select {
+  max-width: 190px;
+}
+.tf-when {
+  flex-wrap: wrap;
+}
+@media (max-width: 600px) {
+  .tf input[type='search'],
+  .tf select {
+    flex: 1 1 45%;
+    max-width: none;
+  }
+}

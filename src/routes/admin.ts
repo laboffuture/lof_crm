@@ -11,6 +11,7 @@ import { requireAuth, type AppEnv } from '../lib/auth';
 import { allow } from '../lib/ratelimit';
 import { HttpError } from '../types';
 import { addAudit } from '../domain/core';
+import { dateRange } from '../lib/date-range';
 import { renameBranch, branchIdEditable } from '../domain/branch-rename';
 
 interface Dataset { label: string; group: 'Business' | 'Settings' | 'System'; src: string; cols: string[]; order: string; branch?: boolean; test?: boolean; key?: string; docType?: string; note?: string }
@@ -65,8 +66,20 @@ const dataset = (name: string | undefined) => {
   if (!d) throw new HttpError(404, 'Unknown dataset');
   return d;
 };
+/** The column the date filter uses: the one the table is ordered by, else its first date. */
+const dateCol = (d: Dataset) => {
+  const isDate = (c: string) => /(^|_)(at|on|date|due|attempt)$/.test(c);
+  const by = d.order.split(' ')[0];
+  return isDate(by) ? by : d.cols.find(isDate);
+};
 function where(d: Dataset, q: Record<string, string>) {
   const w: string[] = [], b: unknown[] = [];
+  const day = dateCol(d);
+  if (day) {
+    const r = dateRange(day, q);
+    w.push(...r.sql);
+    b.push(...r.binds);
+  }
   if (d.test && q.test !== '1') w.push('is_test=0');
   if (d.branch && q.branch) { w.push('branch=?'); b.push(q.branch); }
   const text = String(q.q || '').trim().slice(0, 100);
@@ -95,7 +108,7 @@ admin.get('/db/tables', async (c) => {
   for (const [name, d] of Object.entries(DATASETS)) {
     const w = d.test ? ' WHERE is_test=0' : '';
     const r = await c.env.DB.prepare(`SELECT COUNT(*) n FROM ${d.src}${w}`).first<{ n: number }>();
-    out.push({ name, label: d.label, group: d.group, rows: r?.n ?? 0, columns: d.cols, branch: !!d.branch, hasTest: !!d.test, detail: !!(d.docType || d.src === 'integration_logs'), note: d.note || '' });
+    out.push({ name, label: d.label, group: d.group, rows: r?.n ?? 0, columns: d.cols, branch: !!d.branch, date: dateCol(d) || '', hasTest: !!d.test, detail: !!(d.docType || d.src === 'integration_logs'), note: d.note || '' });
   }
   return c.json({ datasets: out });
 });
@@ -122,7 +135,7 @@ admin.get('/db/rows.csv', async (c) => {
   const rows = (r.results || []).slice(0, CSV_MAX), truncated = (r.results || []).length > CSV_MAX;
   const lines = [d.cols.join(','), ...rows.map((x) => d.cols.map((col) => csvCell(x[col])).join(','))];
   if (truncated) lines.push(`"Only the first ${CSV_MAX} rows are included – narrow the search or branch filter, or use the full backup."`);
-  await addAudit(c.get('repo'), 'Data exported (CSV)', q.name!, `${rows.length} rows${truncated ? ' (truncated)' : ''}${q.branch ? ' · ' + q.branch : ''}${q.q ? ' · search "' + String(q.q).slice(0, 40) + '"' : ''}`);
+  await addAudit(c.get('repo'), 'Data exported (CSV)', q.name!, `${rows.length} rows${truncated ? ' (truncated)' : ''}${q.branch ? ' · ' + q.branch : ''}${q.from || q.to ? ` · ${String(q.from || '').slice(0, 10)} – ${String(q.to || '').slice(0, 10)}` : ''}${q.q ? ' · search "' + String(q.q).slice(0, 40) + '"' : ''}`);
   const stamp = new Date().toISOString().slice(0, 10);
   return new Response('﻿' + lines.join('\r\n'), { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="lof-${q.name}-${stamp}.csv"`, 'cache-control': 'no-store', 'x-lof-truncated': truncated ? '1' : '0' } });
 });
