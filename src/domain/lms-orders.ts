@@ -1,4 +1,5 @@
 import { Repo, nowIso } from '../lib/db';
+import { enrolmentPaid } from './core';
 import { modeFor } from '../integrations/base';
 import { catalogue, diagnosticEndpoint, LmsError, type LmsCtx, type Purchase } from '../integrations/lms';
 import type { Env } from '../types';
@@ -120,12 +121,7 @@ export async function prepareLmsOrder(
   return { items: payload.items, skillslabs: payload.skillslabs };
 }
 
-export function lmsPaymentReady(e: { payStatus?: string; paid?: number; sched?: { amt: number }[] }): boolean {
-  if (e.payStatus === 'Paid') return true;
-  if (!e.sched || e.sched.length < 2) return false;
-  const first = e.sched.find((item) => item.amt > 0);
-  return !!first && (e.paid ?? 0) >= first.amt - 0.005;
-}
+export const lmsPaymentReady = enrolmentPaid;
 
 /** Only orders created by the new workflow are eligible; historical records are never backfilled. */
 export async function activatePaidLms(repo: Repo, e: any): Promise<string[]> {

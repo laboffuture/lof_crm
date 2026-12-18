@@ -603,7 +603,7 @@ MODALS.cat = (m) => {
     title: 'Change category – ' + l.student,
     form: 'cat',
     ok: 'Update category',
-    body: `<input type="hidden" name="id" value="${l.id}"><div class="fgrid">${F('Current category', 'cur', { v: l.cat, dis: 1 })}${F('New category', 'cat', { opts: CATS.filter((c) => c !== 'New'), v: l.cat === 'New' ? '' : l.cat, blank: 'Select category', req: 1, chg: 'catPick' })}<div id="lostbox" style="display:none">${F('Lost reason', 'reason', { opts: S.cfg.life.lostReasons, blank: 'Select reason', req: 1, full: 1 })}${F('Remarks', 'remarks', { t: 'textarea', full: 1 })}</div></div><p class="muted sm">Hot/Warm/Cold create the next follow-up from the configured cadence. Lost Lead closes the lead as lost and cancels open tasks. No Response starts the unanswered-attempt counter.</p>`,
+    body: `<input type="hidden" name="id" value="${l.id}"><div class="fgrid">${F('Current category', 'cur', { v: l.cat, dis: 1 })}${F('New category', 'cat', { opts: CATS.filter((c) => c !== 'New' && c !== ENROLLED_CAT), v: l.cat === 'New' ? '' : l.cat, blank: 'Select category', req: 1, chg: 'catPick' })}<div id="lostbox" style="display:none">${F('Lost reason', 'reason', { opts: S.cfg.life.lostReasons, blank: 'Select reason', req: 1, full: 1 })}${F('Remarks', 'remarks', { t: 'textarea', full: 1 })}</div></div><p class="muted sm">Hot/Warm/Cold create the next follow-up from the configured cadence. Lost Lead closes the lead as lost and cancels open tasks. No Response starts the unanswered-attempt counter.</p>`,
   };
 };
 // Lost Lead asks for the same lost reason and remarks as Mark as lost

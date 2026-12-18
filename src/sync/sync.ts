@@ -368,6 +368,7 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
         const ownMove = keys.includes('branch') && user.role === 'Counsellor' && o.cslr === user.id && d.cslr === user.id &&
           mine.includes(o.branch) && mine.includes(d.branch) && branches.some((b) => b.id === d.branch && !b.archived);
         if (keys.includes('id') || keys.includes('enq')) { reject(c, 'Lead ID and enquiry time cannot change'); break; }
+        if (keys.includes('cat') && (d.cat === 'Enrolled') !== (o.cat === 'Enrolled')) { reject(c, 'The category Enrolled is set automatically once the student is enrolled and paid'); break; }
         if (!same(o.external?.website, d.external?.website)) { reject(c, 'Original website submission cannot change'); break; }
         if (websiteLead && (keys.includes('prog') || (initialWebsiteBranch && keys.includes('branch')))) {
           const branch = branches.find((b) => b.id === d.branch);
@@ -698,7 +699,7 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
         if (!P('enrollments', 'E')) { reject(c, `${user.role} cannot edit enrolments`); break; }
         if (userKeys.includes('status') && !['Active', 'On Hold', 'Withdrawn', 'Completed'].includes(d.status)) { reject(c, 'Invalid enrolment status'); break; }
         if (userKeys.includes('status') && o.status === 'Withdrawn' && d.status !== 'Withdrawn') { reject(c, 'A withdrawn enrolment cannot be reactivated – create a new enrolment'); break; }
-        if (d.status === 'Withdrawn' && o.status !== 'Withdrawn') withdrawals.push({ enr: d.id, stu: o.stu });
+        if (d.status === 'Withdrawn' && o.status !== 'Withdrawn') { withdrawals.push({ enr: d.id, stu: o.stu }); postPaymentsFor.add(d.id); } // the lead's category Enrolled follows
         writes.push({ type, doc: d, coll: c.coll });
         break;
       }
@@ -978,7 +979,7 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
   }
   const extra: { coll: string; doc: any }[] = extraDocs;
   for (const enrId of postPaymentsFor) {
-    const e = await recalcEnrollment(repo, enrId);
+    const e = await recalcEnrollment(repo, enrId, extra);
     if (e) {
       extra.push({ coll: 'enr', doc: e });
       for (const id of await activatePaidLms(repo, e)) {

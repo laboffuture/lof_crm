@@ -308,7 +308,8 @@ export async function recordPayment(
   return pay;
 }
 
-export async function recalcEnrollment(repo: Repo, enrId: string) {
+/** Paid amount and payment status of an enrolment from its payments; `changed` receives the lead when its category changed. */
+export async function recalcEnrollment(repo: Repo, enrId: string, changed?: { coll: string; doc: any }[]) {
   const e = await repo.get<any>('enrollment', enrId);
   if (!e) return null;
   // Cancelled payments keep their receipt number but no longer count towards what was paid
@@ -316,5 +317,41 @@ export async function recalcEnrollment(repo: Repo, enrId: string) {
   e.paid = r2(pays.reduce((a, p) => a + Number(p.amt || 0), 0));
   e.payStatus = e.paid >= e.total - 0.005 ? 'Paid' : e.paid > 0 ? 'Partially paid' : 'Unpaid';
   await repo.put('enrollment', e);
+  const lead = await syncEnrolledCategory(repo, e);
+  if (lead) changed?.push({ coll: 'leads', doc: lead });
   return e;
+}
+
+export const ENROLLED_CAT = 'Enrolled';
+/** Paid in full, or the first instalment of an instalment plan paid: the point at which the LMS course opens too. */
+export function enrolmentPaid(e: { payStatus?: string; paid?: number; sched?: { amt: number }[] }): boolean {
+  if (e.payStatus === 'Paid') return true;
+  if (!e.sched || e.sched.length < 2) return false;
+  const first = e.sched.find((item) => item.amt > 0);
+  return !!first && (e.paid ?? 0) >= first.amt - 0.005;
+}
+/**
+ * The lead behind an enrolment gets the category Enrolled once the student is enrolled and paid (enrolmentPaid);
+ * when a cancelled payment or a withdrawal leaves none of its enrolments paid, the category before goes back.
+ * Returns the lead when its category changed.
+ */
+export async function syncEnrolledCategory(repo: Repo, e: any) {
+  if (!e?.opp) return null;
+  const opp = await repo.get<any>('opp', e.opp);
+  const l = opp?.lead ? await repo.get<any>('lead', opp.lead) : null;
+  if (!l) return null;
+  const enrolments: any[] = [];
+  for (const o of await repo.many<any>('opp', 'ref1=?', [l.id])) enrolments.push(...(await repo.many<any>('enrollment', 'ref2=?', [o.id])));
+  const paid = enrolments.some((x) => x.status !== 'Withdrawn' && enrolmentPaid(x));
+  if (paid === (l.cat === ENROLLED_CAT)) return null;
+  if (paid) {
+    l.origCat = l.cat;
+    l.cat = ENROLLED_CAT;
+    addEv(l, 'sys', `Category Enrolled – ${e.id} enrolled and paid`);
+  } else {
+    l.cat = l.origCat && l.origCat !== ENROLLED_CAT ? l.origCat : 'Warm';
+    addEv(l, 'warn', `Category back to ${l.cat} – ${e.id} is no longer paid`);
+  }
+  await repo.put('lead', l);
+  return l;
 }
