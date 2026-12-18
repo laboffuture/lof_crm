@@ -306,7 +306,7 @@ MODALS.bulkCat = (m) => ({
   title: 'Change category for ' + Object.keys(S_sel).length + ' lead(s)',
   form: 'bulkCat',
   ok: 'Apply',
-  body: `<div class="fgrid">${F('New category', 'cat', { opts: CATS.filter((c) => c !== 'New'), blank: 'Select category', req: 1, chg: 'catPick' })}<div id="lostbox" style="display:none">${F('Lost reason', 'reason', { opts: S.cfg.life.lostReasons, blank: 'Select reason', req: 1, full: 1 })}${F('Remarks', 'remarks', { t: 'textarea', full: 1 })}</div></div>`,
+  body: `<div class="fgrid">${F('New category', 'cat', { opts: CATS.filter((c) => c !== 'New' && c !== ENROLLED_CAT), blank: 'Select category', req: 1, chg: 'catPick' })}<div id="lostbox" style="display:none">${F('Lost reason', 'reason', { opts: S.cfg.life.lostReasons, blank: 'Select reason', req: 1, full: 1 })}${F('Remarks', 'remarks', { t: 'textarea', full: 1 })}</div></div>`,
 });
 SUB.bulkCat = (d, f) => {
   clearErrs(f);
