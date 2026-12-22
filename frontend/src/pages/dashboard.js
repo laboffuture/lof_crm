@@ -299,22 +299,28 @@ function pageDashboard() {
     })),
   );
   const brs = optBranches().filter((b) => !F.branch || b[0] === F.branch);
+  const paidIn = (br) =>
+    S.pay
+      .filter((p) => p.status !== 'Cancelled' && p.branch === br && inMonth(p.at))
+      .reduce((a, p) => a + toAED(p.amt, p.cur), 0);
+  // Branch performance shows operating branches only (and a planned or closed one that still had admissions or
+  // payments this month); a branch picked in the filter is always shown
+  const brOn = brs.filter((b) => {
+    if (F.branch) return true;
+    const br = S.branches.find((x) => x.id === b[0]) || {};
+    return (!br.archived && (br.status || 'Operating') === 'Operating') || admissionsIn(b[0]) > 0 || paidIn(b[0]) > 0;
+  });
   const brPerf = bars(
-    brs
+    brOn
       .map((b) => ({
         l: b[1] + ' – admissions',
         v: admissionsIn(b[0]),
         go: goA('enrollments'),
       }))
       .concat(
-        brs.map((b) => ({
+        brOn.map((b) => ({
           l: b[1] + ' – collected (AED k)',
-          v:
-            Math.round(
-              S.pay
-                .filter((p) => p.status !== 'Cancelled' && p.branch === b[0] && inMonth(p.at))
-                .reduce((a, p) => a + toAED(p.amt, p.cur), 0) / 100,
-            ) / 10,
+          v: Math.round(paidIn(b[0]) / 100) / 10,
           c: 'var(--c2)',
         })),
       ),
