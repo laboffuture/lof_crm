@@ -7,10 +7,25 @@ import { auditStmt, gstProblem, money, r2 } from './core';
 import { inList } from '../lib/auth';
 import { dateRange } from '../lib/date-range';
 
-/** GST on items: 18% for a counter sale in the branch's own state, split equally into CGST and SGST. */
+/** GST on items before rates were set per item: 18% (CGST 9% + SGST 9%). Items saved before then keep it. */
 export const ITEM_GST_PCT = 18;
 export const ITEM_CATS = ['DIY kits', 'Electronics', 'Apparel', 'Stationery', 'Accessories'];
-const HALF = ITEM_GST_PCT / 2;
+const MAX_RATE = 50;
+export const TAX_ROLE = 'System Administrator';
+
+/** The CGST and SGST rates of an item (percent); null while a System Administrator has not set them yet. */
+export function itemTax(i: any): { cgstPct: number; sgstPct: number } | null {
+  if (!i || !('cgstPct' in i)) return { cgstPct: ITEM_GST_PCT / 2, sgstPct: ITEM_GST_PCT / 2 }; // an older item
+  if (i.cgstPct == null || i.sgstPct == null) return null;
+  return { cgstPct: +i.cgstPct, sgstPct: +i.sgstPct };
+}
+const rate = (v: unknown, field: string, label: string) => {
+  const t = String(v ?? '').trim(),
+    n = Number(t);
+  if (t === '' || !Number.isFinite(n) || n < 0 || n > MAX_RATE || Math.round(n * 1000) / 1000 !== n)
+    throw new HttpError(422, `Enter the ${label} rate in percent, 0 to ${MAX_RATE} (e.g. 9 or 2.5)`, { field });
+  return n;
+};
 const MAX_LINES = 50;
 const MAX_QTY = 100_000;
 const MAX_PRICE = 1_000_000;
@@ -30,11 +45,12 @@ const failed = (e: unknown, kind: 'CHECK' | 'UNIQUE') =>
   String((e as Error)?.message).includes(`${kind} constraint failed`);
 
 /** Tax is worked out per line and added up, so the invoice columns always add up to its totals. */
-export function saleTotals<T extends { qty: number; rate: number }>(rows: T[]) {
+export function saleTotals<T extends { qty: number; rate: number; cgstPct: number; sgstPct: number }>(rows: T[]) {
   const lines = rows.map((r) => {
     const taxable = r2(r.qty * r.rate),
-      half = r2((taxable * HALF) / 100);
-    return { ...r, taxable, cgst: half, sgst: half, amt: r2(taxable + half * 2) };
+      cgst = r2((taxable * r.cgstPct) / 100),
+      sgst = r2((taxable * r.sgstPct) / 100);
+    return { ...r, taxable, cgst, sgst, amt: r2(taxable + cgst + sgst) };
   });
   const sum = (k: 'taxable' | 'cgst' | 'sgst' | 'amt') => r2(lines.reduce((a, l) => a + l[k], 0));
   return { lines, taxable: sum('taxable'), cgst: sum('cgst'), sgst: sum('sgst'), total: sum('amt') };
@@ -159,10 +175,13 @@ export async function listItems(repo: Repo, branches: string[]) {
   ]);
   const by = new Map<string, Record<string, number>>();
   for (const s of stock.results || []) by.set(s.item_id, { ...(by.get(s.item_id) || {}), [s.branch]: s.qty });
-  return items.map((i) => ({ ...i, stock: by.get(i.id) || {} }));
+  return items.map((i) => {
+    const t = itemTax(i);
+    return { ...i, cgstPct: t?.cgstPct ?? null, sgstPct: t?.sgstPct ?? null, stock: by.get(i.id) || {} };
+  });
 }
 
-function readItem(body: any) {
+function readItem(body: any, user: User, old?: any) {
   const name = txt(body?.name, 120),
     sku = txt(body?.sku, 40).toUpperCase(),
     hsn = txt(body?.hsn, 12),
@@ -176,7 +195,16 @@ function readItem(body: any) {
   if (!(price > 0 && price <= MAX_PRICE)) throw new HttpError(422, 'Enter a price above zero', { field: 'price' });
   if (!(reorder >= 0 && reorder <= MAX_QTY))
     throw new HttpError(422, 'Reorder level must be a whole number, 0 or more', { field: 'reorder' });
-  return { name, sku, cat: body.cat as string, hsn, price, reorder };
+  // Only a System Administrator sets the GST of an item; anyone else keeps what is there (a new item has none yet)
+  const tax =
+    user.role === TAX_ROLE
+      ? { cgstPct: rate(body?.cgstPct, 'cgstPct', 'CGST'), sgstPct: rate(body?.sgstPct, 'sgstPct', 'SGST') }
+      : old
+        ? 'cgstPct' in old
+          ? { cgstPct: old.cgstPct ?? null, sgstPct: old.sgstPct ?? null }
+          : {}
+        : { cgstPct: null, sgstPct: null };
+  return { name, sku, cat: body.cat as string, hsn, price, reorder, ...tax };
 }
 const saveItem = async (repo: Repo, stmts: D1PreparedStatement[]) => {
   try {
@@ -188,7 +216,7 @@ const saveItem = async (repo: Repo, stmts: D1PreparedStatement[]) => {
 };
 
 export async function createItem(repo: Repo, user: User, body: any) {
-  const d = readItem(body);
+  const d = readItem(body, user);
   const branches = await sellBranches(repo, user);
   if (!branches.length) throw new HttpError(403, 'You have no branch that sells items');
   const open: [string, number][] = branches.map((b) => {
@@ -213,17 +241,24 @@ export async function createItem(repo: Repo, user: User, body: any) {
       repo,
       'Inventory item added',
       item.sku,
-      `${item.name} · ${money(item.price, 'INR')}${stock.length ? ' · opening stock ' + stock.map(([b, q]) => `${b} ${q}`).join(', ') : ''}`,
+      `${item.name} · ${money(item.price, 'INR')} · ${taxNote(item)}${stock.length ? ' · opening stock ' + stock.map(([b, q]) => `${b} ${q}`).join(', ') : ''}`,
     ),
   ]);
   return item;
 }
 
-export async function updateItem(repo: Repo, id: string, body: any) {
+const taxNote = (i: any) => {
+  const t = itemTax(i);
+  return t ? `CGST ${t.cgstPct}% + SGST ${t.sgstPct}%` : 'GST not set yet';
+};
+
+export async function updateItem(repo: Repo, user: User, id: string, body: any) {
   const old = await repo.get<any>('item', id);
   if (!old) throw new HttpError(404, 'Item not found');
-  const item = { ...old, ...readItem(body), active: body?.active !== false };
-  const changed = ['name', 'sku', 'cat', 'hsn', 'price', 'reorder', 'active'].filter((k) => old[k] !== item[k]);
+  const item = { ...old, ...readItem(body, user, old), active: body?.active !== false };
+  const changed = ['name', 'sku', 'cat', 'hsn', 'price', 'reorder', 'active', 'cgstPct', 'sgstPct'].filter(
+    (k) => old[k] !== item[k],
+  );
   if (changed.length)
     await saveItem(repo, [
       await repo.putStmt('item', item),
@@ -337,6 +372,12 @@ export async function createSale(repo: Repo, user: User, body: any) {
   for (const id of ids)
     if (!items.get(id)?.active)
       throw new HttpError(409, `${items.get(id)?.name || 'An item'} is no longer for sale – remove it from the cart`);
+  for (const id of ids)
+    if (!itemTax(items.get(id)))
+      throw new HttpError(
+        409,
+        `${items.get(id).name} has no GST rate yet – a System Administrator sets its CGST and SGST under Item Sell → Inventory`,
+      );
   const shortage = async () => {
     for (const id of ids) {
       const left = await stockOf(repo, id, b.id);
@@ -357,6 +398,7 @@ export async function createSale(repo: Repo, user: User, body: any) {
         hsn: i.hsn as string,
         qty: qty.get(id)!,
         rate: i.price as number,
+        ...itemTax(i)!,
       };
     }),
   );
@@ -392,7 +434,9 @@ export async function createSale(repo: Repo, user: User, body: any) {
       byName: user.name,
       cust: { type: stu ? 'student' : 'walkin', stu, name, phone },
       lines: t.lines,
-      gstPct: ITEM_GST_PCT,
+      // One rate for the whole invoice, or null when its items carry different rates (each line keeps its own)
+      gstPct:
+        new Set(t.lines.map((l) => l.cgstPct + l.sgstPct)).size === 1 ? t.lines[0].cgstPct + t.lines[0].sgstPct : null,
       taxable: t.taxable,
       cgst: t.cgst,
       sgst: t.sgst,

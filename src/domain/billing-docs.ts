@@ -11,6 +11,8 @@ export interface DocLine { desc: string; sub?: string; qty: number; unit: number
 export interface GstSummary {
   taxable: number; cgstPct: number; cgst: number; sgstPct: number; sgst: number; total: number;
   paid: { taxable: number; cgst: number; sgst: number };
+  /** Items at different GST rates (Item Sell): one summary row per rate instead of one rate in the headings. */
+  rates?: { cgstPct: number; sgstPct: number; taxable: number; cgst: number; sgst: number }[];
 }
 export interface BillingDoc {
   invoiceNo: string; receiptNo: string; issued: string; paidAt: string; due: string | null;
@@ -26,6 +28,8 @@ export interface BillingDoc {
   /** Set when the transaction was cancelled: the documents keep their numbers and are marked Cancelled. */
   cancelled?: { at: string; reason: string } | null;
   sandbox?: boolean;
+  /** The note at the foot of the PDF, when it is not the enrolment's (Item Sell). */
+  footer?: { invoice: string; receipt: string };
 }
 
 const day = (iso: string) => new Date(iso.length === 10 ? iso + 'T12:00:00Z' : iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Dubai' });
@@ -119,19 +123,28 @@ const INK = rgb(0.06, 0.09, 0.16), MUTED = rgb(0.38, 0.42, 0.48), RULE = rgb(0.8
 const W = 595.28, H = 841.89, L = 48, R = W - 48;
 
 /** Rows of the GST summary: the invoice, and on the receipt the GST included in this payment. */
+const multiRate = (g: GstSummary) => (g.rates?.length || 0) > 1;
 const gstRows = (d: BillingDoc, kind: 'invoice' | 'receipt'): [string, number, number, number][] => {
   const g = d.gst!;
-  const rows: [string, number, number, number][] = [['Invoice', g.taxable, g.cgst, g.sgst]];
+  const rows: [string, number, number, number][] = multiRate(g)
+    ? [
+        ...g.rates!.map((r): [string, number, number, number] => [`${r.cgstPct}% + ${r.sgstPct}%`, r.taxable, r.cgst, r.sgst]),
+        ['Invoice', g.taxable, g.cgst, g.sgst],
+      ]
+    : [['Invoice', g.taxable, g.cgst, g.sgst]];
   if (kind === 'receipt') rows.push(['This payment', g.paid.taxable, g.paid.cgst, g.paid.sgst]);
   return rows;
 };
+/** Column headings of the GST summary: with the rates, or without them when the rows carry them. */
+const gstHeads = (g: GstSummary) =>
+  multiRate(g) ? ['Taxable value', 'CGST', 'SGST'] : ['Taxable value', `CGST @ ${g.cgstPct}%`, `SGST @ ${g.sgstPct}%`];
 
 /** Draws one invoice or receipt page in the agreed layout. */
 async function renderPdf(d: BillingDoc, kind: 'invoice' | 'receipt'): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
   pdf.setTitle(`${kind === 'invoice' ? 'Tax Invoice ' + d.invoiceNo : 'Receipt ' + d.receiptNo} – Lab of Future`);
   pdf.setAuthor('Lab of Future'); pdf.setCreator('Lab of Future CRM'); pdf.setProducer('Lab of Future CRM');
-  const page = pdf.addPage([W, H]);
+  let page = pdf.addPage([W, H]);
   const reg = await pdf.embedFont(StandardFonts.Helvetica), bold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const logo = await pdf.embedPng(Uint8Array.from(atob(LOF_LOGO_PNG_B64), (ch) => ch.charCodeAt(0)));
 
@@ -148,6 +161,14 @@ async function renderPdf(d: BillingDoc, kind: 'invoice' | 'receipt'): Promise<Ui
     p.drawText(t, { x: o.right ? x - f.widthOfTextAtSize(t, size) : x, y, size, font: f, color: o.color || INK });
   };
   const rule = (y: number, x1 = L, x2 = R, t = 0.6, color = RULE) => page.drawLine({ start: { x: x1, y }, end: { x: x2, y }, thickness: t, color });
+  // A long list (Item Sell) goes on to another page; a fee invoice or receipt always fits on one
+  const room = (need: number) => {
+    if (y >= need) return;
+    page = pdf.addPage([W, H]);
+    y = H - 60;
+    text(page, `${kind === 'invoice' ? 'Tax Invoice ' + d.invoiceNo : 'Receipt ' + d.receiptNo} (continued)`, L, y, { f: bold });
+    y -= 30;
+  };
 
   // Logo top right. The invoice is a "Tax Invoice": its title is centred on its own line under the logo, with
   // "CANCELLED" under it when the payment was cancelled. The receipt keeps its title on the left, beside the logo.
@@ -197,6 +218,7 @@ async function renderPdf(d: BillingDoc, kind: 'invoice' | 'receipt'): Promise<Ui
   text(page, 'Unit price', cUnit, y, { size: 8, color: MUTED, right: true }); text(page, 'Amount', R, y, { size: 8, color: MUTED, right: true });
   y -= 7; rule(y, L, R, 0.9, INK); y -= 16;
   for (const l of d.lines) {
+    room(l.sub ? 120 : 106);
     text(page, l.desc, L, y, { max: 300 }); text(page, String(l.qty), cQty, y, { right: true });
     text(page, docMoney(l.unit, d.cur), cUnit, y, { right: true }); text(page, docMoney(l.amount, d.cur), R, y, { right: true });
     y -= 14;
@@ -206,6 +228,7 @@ async function renderPdf(d: BillingDoc, kind: 'invoice' | 'receipt'): Promise<Ui
 
   // Totals
   y -= 6;
+  room(120 + (d.taxes?.length || 1) * 19 + (d.gst ? 80 + gstRows(d, kind).length * 18 : 0));
   const tot: [string, string, boolean][] = [['Subtotal', docMoney(d.subtotal, d.cur), false]];
   for (const x of d.taxes || (d.tax > 0 ? [{ label: d.taxLabel, amount: d.tax }] : [])) tot.push([x.label, docMoney(x.amount, d.cur), false]);
   tot.push(['Total', docMoney(d.total, d.cur), false]);
@@ -223,7 +246,7 @@ async function renderPdf(d: BillingDoc, kind: 'invoice' | 'receipt'): Promise<Ui
     const g = d.gst, c = [235, 340, 445];
     y -= 18;
     text(page, 'GST summary', L, y, { f: bold, size: 12 }); y -= 22;
-    const heads = ['Taxable value', `CGST @ ${g.cgstPct}%`, `SGST @ ${g.sgstPct}%`];
+    const heads = gstHeads(g);
     heads.forEach((h, i) => text(page, h, c[i], y, { size: 8, color: MUTED, right: true }));
     text(page, 'Total GST', R, y, { size: 8, color: MUTED, right: true });
     y -= 7; rule(y, L, R, 0.9, INK); y -= 16;
@@ -237,6 +260,7 @@ async function renderPdf(d: BillingDoc, kind: 'invoice' | 'receipt'): Promise<Ui
 
   // Receipt: payment history
   if (kind === 'receipt' && d.history.length) {
+    room(190);
     y -= 26;
     text(page, 'Payment history', L, y, { f: bold, size: 15 }); y -= 30;
     const hDate = 285, hAmt = 455;
@@ -252,7 +276,7 @@ async function renderPdf(d: BillingDoc, kind: 'invoice' | 'receipt'): Promise<Ui
   }
 
   // Footer
-  const foot = kind === 'invoice'
+  const foot = d.footer ? d.footer[kind] : kind === 'invoice'
     ? `Student ${d.student} (${d.studentId}) · ${d.enrolmentId}. Payments are confirmed with a receipt.`
     : `This receipt confirms payment received for ${d.student} (${d.studentId}). Payment ID ${d.paymentId}.`;
   rule(70); text(page, foot, L, 54, { size: 8, color: MUTED, max: R - L });
@@ -295,7 +319,7 @@ export function docHtml(d: BillingDoc, kind: 'invoice' | 'receipt', logo: string
   const totals = tot.map(([k, v, s]) => `<tr><td style="padding:5px 0;border-top:1px solid #e3e6eb;font-size:14px;${s ? 'font-weight:700' : ''}">${esc(k)}</td><td style="padding:5px 0;border-top:1px solid #e3e6eb;font-size:14px;text-align:right;white-space:nowrap;${s ? 'font-weight:700' : ''}">${esc(v)}</td></tr>`).join('');
   const r = `${td};text-align:right;white-space:nowrap;padding-left:10px`;
   const gstTable = d.gst
-    ? `<div style="font-size:16px;font-weight:700;margin:28px 0 12px">GST summary</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr><th align="left" style="${th}"></th><th align="right" style="${th}">Taxable value</th><th align="right" style="${th}">CGST @ ${d.gst.cgstPct}%</th><th align="right" style="${th}">SGST @ ${d.gst.sgstPct}%</th><th align="right" style="${th}">Total GST</th></tr>${gstRows(d, kind).map(([k, tv, cg, sg]) => `<tr><td style="${td}">${esc(k)}</td><td style="${r}">${esc(docMoney(tv, d.cur))}</td><td style="${r}">${esc(docMoney(cg, d.cur))}</td><td style="${r}">${esc(docMoney(sg, d.cur))}</td><td style="${r};font-weight:700">${esc(docMoney(r2(cg + sg), d.cur))}</td></tr>`).join('')}</table>`
+    ? `<div style="font-size:16px;font-weight:700;margin:28px 0 12px">GST summary</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr><th align="left" style="${th}"></th>${gstHeads(d.gst).map((h) => `<th align="right" style="${th}">${esc(h)}</th>`).join('')}<th align="right" style="${th}">Total GST</th></tr>${gstRows(d, kind).map(([k, tv, cg, sg]) => `<tr><td style="${td}">${esc(k)}</td><td style="${r}">${esc(docMoney(tv, d.cur))}</td><td style="${r}">${esc(docMoney(cg, d.cur))}</td><td style="${r}">${esc(docMoney(sg, d.cur))}</td><td style="${r};font-weight:700">${esc(docMoney(r2(cg + sg), d.cur))}</td></tr>`).join('')}</table>`
     : '';
   const history = kind === 'receipt' && d.history.length
     ? `<div style="font-size:20px;font-weight:700;margin:32px 0 14px">Payment history</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr><th align="left" style="${th}">Payment method</th><th align="left" style="${th}">Date</th><th align="right" style="${th}">Amount paid</th><th align="right" style="${th}">Receipt number</th></tr>${d.history.map((h) => `<tr><td style="${td}">${esc(h.method || '—')}</td><td style="${td};white-space:nowrap;padding-left:8px">${esc(day(h.at))}</td><td style="${td};text-align:right;white-space:nowrap;padding-left:10px">${esc(docMoney(h.amount, d.cur))}</td><td style="${td};text-align:right;white-space:nowrap;padding-left:10px">${esc(h.receiptNo)}</td></tr>`).join('')}</table>`

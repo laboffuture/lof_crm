@@ -1550,3 +1550,11 @@ html[data-theme='dark'] .step div.on {
     max-width: none;
   }
 }
+/* Item Sell: the invoice / receipt (fee layout, white paper in both themes) */
+.selldoc {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: auto;
+  background: #fff;
+  max-height: 64vh;
+}
