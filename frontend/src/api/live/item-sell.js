@@ -45,7 +45,7 @@ const newSell = (user) => ({
   cat: '',
   busy: false,
   sale: emptySale(),
-  inv: { q: '', branch: '', data: null, at: 0, ask: 0, loading: false, error: '' },
+  inv: { q: '', branch: '', from: '', to: '', data: null, at: 0, ask: 0, loading: false, error: '' },
   stockQ: '',
 });
 let SELL = newSell('');
@@ -83,7 +83,7 @@ function sellLoadInvoices(force) {
   if (!force && (v.loading || Date.now() - v.at < SELL_FRESH_MS)) return;
   const ask = ++v.ask;
   v.loading = true;
-  req('GET', '/sell/sales?branch=' + encodeURIComponent(v.branch) + '&q=' + encodeURIComponent(v.q))
+  req('GET', '/sell/sales?' + new URLSearchParams({ branch: v.branch, q: v.q, from: v.from, to: v.to }))
     .then((d) => {
       if (ask === v.ask) Object.assign(v, { data: d, error: '' });
     })
@@ -113,21 +113,37 @@ const sellBranchId = () => {
   const l = SELL.data.branches;
   return (l.find((b) => b.id === SELL.branch) || l.find((b) => b.id === me().branch) || l[0] || {}).id;
 };
-/** Same arithmetic as the server (src/domain/item-sales.ts), which checks the total again. */
+/** GST of an item (CGST % + SGST %, set by the System Administrator); null while it is not set. */
+const sellTax = (i) => (i && i.cgstPct != null && i.sgstPct != null ? { c: +i.cgstPct, s: +i.sgstPct } : null);
+const sellGstLabel = (i) => {
+  const t = sellTax(i);
+  return t ? r2(t.c + t.s) + '% GST' : 'GST not set';
+};
+/** Same arithmetic as the server (src/domain/item-sales.ts), which checks the total again: tax per line, each
+ *  item at its own CGST and SGST rate. `one` is the rate pair when every line has the same one. */
 function sellTotals(rows) {
-  const half = SELL.data.gstPct / 2,
-    t = { taxable: 0, gst: 0, total: 0 }; // gst = CGST = SGST
+  const t = { taxable: 0, cgst: 0, sgst: 0, total: 0, one: null },
+    seen = new Set();
   rows.forEach((r) => {
     const taxable = r2(r.qty * r.rate),
-      tax = r2((taxable * half) / 100);
+      cg = r2((taxable * r.cgstPct) / 100),
+      sg = r2((taxable * r.sgstPct) / 100);
     t.taxable = r2(t.taxable + taxable);
-    t.gst = r2(t.gst + tax);
-    t.total = r2(t.total + r2(taxable + tax * 2));
+    t.cgst = r2(t.cgst + cg);
+    t.sgst = r2(t.sgst + sg);
+    t.total = r2(t.total + r2(taxable + cg + sg));
+    seen.add(r.cgstPct + '|' + r.sgstPct);
   });
+  if (seen.size === 1 && rows.length) t.one = { c: rows[0].cgstPct, s: rows[0].sgstPct };
   return t;
 }
 const sellCart = () =>
-  SELL.sale.cart.filter((c) => sellItem(c.id)?.active).map((c) => ({ ...c, rate: sellItem(c.id).price }));
+  SELL.sale.cart
+    .filter((c) => sellItem(c.id)?.active && sellTax(sellItem(c.id)))
+    .map((c) => {
+      const i = sellItem(c.id);
+      return { ...c, rate: i.price, cgstPct: +i.cgstPct, sgstPct: +i.sgstPct };
+    });
 /** Any change makes it a new checkout; pressing the button again without a change repeats the same one. */
 const sellTouch = () => {
   SELL.sale.key = '';
@@ -167,7 +183,6 @@ PAGES.itemSell = () => {
   if (gate) return gate;
   const st = SELL,
     b = sellBranchId(),
-    pct = st.data.gstPct,
     q = st.q.trim().toLowerCase();
   const active = st.data.items.filter((i) => i.active),
     cats = [...new Set(active.map((i) => i.cat))];
@@ -179,7 +194,7 @@ PAGES.itemSell = () => {
     ? `<div class="sgrid">${list
         .map(
           (i) =>
-            `<button type="button" class="sitem" data-act="sellAdd" data-id="${i.id}"${sellStock(i, b) - inCart(i.id) <= 0 ? ' disabled' : ''}><span class="sn">${esc(i.name)}</span><span class="mono faint xs">${esc(i.sku)}</span><span class="sp2"><b class="num">${inr(i.price)}</b><span class="xs faint">+ ${pct}% GST</span></span><span>${sellStockBadge(i, b)}${inCart(i.id) ? ' ' + bdg(inCart(i.id) + ' in cart', 'info') : ''}</span></button>`,
+            `<button type="button" class="sitem" data-act="sellAdd" data-id="${i.id}"${sellStock(i, b) - inCart(i.id) <= 0 || !sellTax(i) ? ' disabled' : ''}><span class="sn">${esc(i.name)}</span><span class="mono faint xs">${esc(i.sku)}</span><span class="sp2"><b class="num">${inr(i.price)}</b><span class="xs faint">${sellTax(i) ? '+ ' + sellGstLabel(i) : ''}</span></span><span>${sellTax(i) ? sellStockBadge(i, b) : bdg('GST not set – cannot be sold yet', 'warn')}${inCart(i.id) ? ' ' + bdg(inCart(i.id) + ' in cart', 'info') : ''}</span></button>`,
         )
         .join('')}</div>`
     : active.length
@@ -194,7 +209,7 @@ PAGES.itemSell = () => {
   return (
     ph(
       'Item Sell',
-      `Sell items from ${esc(branchName(b))} stock · GST ${pct}% (CGST ${pct / 2}% + SGST ${pct / 2}%) is added to the item price`,
+      `Sell items from ${esc(branchName(b))} stock · each item's GST (CGST + SGST) is added to its price`,
       sellBranchPick('sellBranch', b),
     ) +
     (problem ? `<div class="banner">${ic('alert')}<span>Sales are blocked: ${esc(problem)}</span></div>` : '') +
@@ -204,19 +219,18 @@ PAGES.itemSell = () => {
 function sellCartCard(b, blocked) {
   const u = SELL.sale,
     rows = sellCart(),
-    t = sellTotals(rows),
-    half = SELL.data.gstPct / 2;
+    t = sellTotals(rows);
   const lines = rows
     .map((r) => {
       const i = sellItem(r.id),
         left = sellStock(i, b);
-      return `<div class="cline"><div><b>${esc(i.name)}</b><div class="xs faint">${inr(i.price)} each · HSN ${esc(i.hsn)}</div></div><div class="qty"><button class="btn sm" data-act="sellQty" data-id="${i.id}" data-d="-1" aria-label="One less ${esc(i.name)}">−</button><input type="number" min="1" max="${left}" step="1" id="sq_${i.id}" value="${r.qty}" data-change="sellQtySet" data-id="${i.id}" aria-label="Quantity of ${esc(i.name)}"><button class="btn sm" data-act="sellQty" data-id="${i.id}" data-d="1" aria-label="One more ${esc(i.name)}"${r.qty >= left ? ' disabled' : ''}>+</button></div><div class="num cam">${inr(r2(r.qty * i.price))}</div><button class="iconbtn" data-act="sellDel" data-id="${i.id}" aria-label="Remove ${esc(i.name)}">${ic('x')}</button></div>`;
+      return `<div class="cline"><div><b>${esc(i.name)}</b><div class="xs faint">${inr(i.price)} each · HSN ${esc(i.hsn)} · ${sellGstLabel(i)}</div></div><div class="qty"><button class="btn sm" data-act="sellQty" data-id="${i.id}" data-d="-1" aria-label="One less ${esc(i.name)}">−</button><input type="number" min="1" max="${left}" step="1" id="sq_${i.id}" value="${r.qty}" data-change="sellQtySet" data-id="${i.id}" aria-label="Quantity of ${esc(i.name)}"><button class="btn sm" data-act="sellQty" data-id="${i.id}" data-d="1" aria-label="One more ${esc(i.name)}"${r.qty >= left ? ' disabled' : ''}>+</button></div><div class="num cam">${inr(r2(r.qty * i.price))}</div><button class="iconbtn" data-act="sellDel" data-id="${i.id}" aria-label="Remove ${esc(i.name)}">${ic('x')}</button></div>`;
     })
     .join('');
   const students = S.students.filter((s) => s.branch === b || S.enr.some((e) => e.stu === s.id && e.branch === b));
   const seg = (k, l) =>
     `<a class="${u.ctype === k ? 'on' : ''}" tabindex="0" data-act="sellCust" data-t="${k}">${l}</a>`;
-  const form = `<div class="ctot"><div><span>Taxable value</span><b class="num">${inr(t.taxable)}</b></div><div><span>CGST @ ${half}%</span><b class="num">${inr(t.gst)}</b></div><div><span>SGST @ ${half}%</span><b class="num">${inr(t.gst)}</b></div><div class="gt"><span>Total payable</span><b class="num">${inr(t.total)}</b></div></div>
+  const form = `<div class="ctot"><div><span>Taxable value</span><b class="num">${inr(t.taxable)}</b></div><div><span>CGST${t.one ? ' @ ' + t.one.c + '%' : ''}</span><b class="num">${inr(t.cgst)}</b></div><div><span>SGST${t.one ? ' @ ' + t.one.s + '%' : ''}</span><b class="num">${inr(t.sgst)}</b></div><div class="gt"><span>Total payable</span><b class="num">${inr(t.total)}</b></div></div>
     <div class="sec">Customer</div><div class="seg" style="margin-bottom:10px">${seg('walkin', 'Walk-in')}${seg('student', 'Existing student')}</div>
     <div class="fgrid">${u.ctype === 'student' ? F('Student', 'stu', { id: 'sell_stu', full: 1, opts: students.map((s) => [s.id, s.first + ' ' + s.last + ' · ' + s.id]), blank: 'Select student', v: u.stu, chg: 'sellStu' }) : ''}${F('Customer name', 'name', { id: 'sell_name', v: u.name, inp: 'sellField', req: 1, ph: 'Name on the invoice' })}${F('Phone', 'phone', { id: 'sell_phone', v: u.phone, inp: 'sellField', ph: 'Optional' })}</div>
     <div class="sec">Payment</div><div class="fgrid">${F('Method', 'method', { id: 'sell_method', opts: S.cfg.pm, v: u.method, chg: 'sellMethod' })}${u.method === 'Cash' ? '' : F('Reference', 'ref', { id: 'sell_ref', v: u.ref, inp: 'sellField', req: 1, ph: 'Transaction / UPI / card reference' })}</div>`;
@@ -242,7 +256,7 @@ function sellSetQty(id, n) {
 }
 Object.assign(ACT, {
   sellAdd(d) {
-    if (SELL.busy) return;
+    if (SELL.busy || !sellTax(sellItem(d.id))) return;
     let c = SELL.sale.cart.find((x) => x.id === d.id);
     if (!c) SELL.sale.cart.push((c = { id: d.id, qty: 0 }));
     sellSetQty(d.id, c.qty + 1);
@@ -338,17 +352,53 @@ Object.assign(ACT, {
       () => toast('Copying is blocked by the browser', 'warn'),
     );
   },
+  // Invoice or receipt PDF – the same layout as the fee invoice and receipt
   sellPdf(d) {
-    fetch(API + '/sell/sales/' + encodeURIComponent(d.id) + '/invoice.pdf', { credentials: 'same-origin' })
-      .then((r) => (r.ok ? r.blob() : r.json().then((j) => Promise.reject(new Error(j.error)))))
-      .then((b) => {
+    const kind = d.kind === 'receipt' ? 'receipt' : 'invoice';
+    fetch(API + '/sell/sales/' + encodeURIComponent(d.id) + '/' + kind + '.pdf', { credentials: 'same-origin' })
+      .then((r) =>
+        r.ok
+          ? r.blob().then((b) => ({
+              b,
+              name: ((r.headers.get('content-disposition') || '').match(/filename="([^"]+)"/) || [])[1] || kind + '.pdf',
+            }))
+          : r
+              .json()
+              .catch(() => ({}))
+              .then((j) => Promise.reject(new Error(j.error || 'Could not create the PDF'))),
+      )
+      .then(({ b, name }) => {
         const a = document.createElement('a');
         a.href = URL.createObjectURL(b);
-        a.download = 'Tax-Invoice-' + d.id.replace(/^SL-/, '') + '.pdf';
+        a.download = name;
+        document.body.appendChild(a);
         a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        setTimeout(() => {
+          URL.revokeObjectURL(a.href);
+          a.remove();
+        }, 1000);
       })
       .catch((e) => toast(e.message || 'Could not create the PDF', 'err'));
+  },
+  // Printable receipt and invoice (browser Print / Save as PDF), like Payments → Generate receipt
+  sellPrint(d) {
+    const w = window.open('', '_blank');
+    fetch(API + '/sell/sales/' + encodeURIComponent(d.id) + '/receipt', { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.text() : Promise.reject(new Error('Could not open the receipt'))))
+      .then((html) => {
+        const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+        if (w) w.location = url;
+        else location.href = url;
+      })
+      .catch((e) => {
+        if (w) w.close();
+        toast(e.message, 'err');
+      });
+  },
+  sellDocTab(d) {
+    if (!S.modal || S.modal.t !== 'sellInvoice') return;
+    S.modal.tab = d.t;
+    render();
   },
 });
 Object.assign(INP, {
@@ -396,26 +446,37 @@ const sellWhen = (iso) =>
     hour: '2-digit',
     minute: '2-digit',
   });
+/** The sale window: the invoice and the receipt exactly as the fee invoice and fee receipt look (made on the server). */
+function sellDocsLoad(m) {
+  if (m.docs || m.loading) return;
+  m.loading = true;
+  req('GET', '/sell/sales/' + encodeURIComponent(m.sale.id) + '/docs')
+    .then((r) => {
+      m.docs = r;
+    })
+    .catch((e) => {
+      m.docsErr = e.message;
+    })
+    .finally(() => {
+      m.loading = false;
+      if (S && S.modal === m) render();
+    });
+}
 MODALS.sellInvoice = (m) => {
   const s = m.sale,
-    half = s.gstPct / 2,
-    c = s.seller;
-  const div = (x) => (x ? `<div>${esc(x)}</div>` : '');
-  const rows = s.lines
-    .map(
-      (l, i) =>
-        `<tr><td>${i + 1}</td><td>${esc(l.name)}<div class="mono xs">${esc(l.sku)}</div></td><td>${esc(l.hsn)}</td>${[l.qty, inr(l.rate), inr(l.taxable), inr(l.cgst), inr(l.sgst), inr(l.amt)].map((v) => `<td class="r">${v}</td>`).join('')}</tr>`,
-    )
-    .join('');
+    tab = m.tab === 'receipt' ? 'receipt' : 'invoice';
+  sellDocsLoad(m);
+  const t = (k, l) => `<a class="${tab === k ? 'on' : ''}" tabindex="0" data-act="sellDocTab" data-t="${k}">${l}</a>`;
+  const doc = m.docs
+    ? `<div class="selldoc">${m.docs[tab]}</div>`
+    : m.docsErr
+      ? emptyBox('Could not load the ' + tab, m.docsErr)
+      : emptyBox('Loading…', '');
   return {
     title: 'Invoice ' + s.no,
     size: 'lg',
-    foot: `<button class="btn" data-act="closeModal">Close</button>${m.fresh ? '<button class="btn" data-act="sellNew">New sale</button>' : ''}<button class="btn" data-act="sellCopy">Copy details</button><button class="btn primary" data-act="sellPdf" data-id="${esc(s.id)}">${ic('download')} Download PDF</button>`,
-    body: `<div class="inv"><div class="ih"><div><img src="/lof-logo.png" alt="Lab of Future">${div(c.name + ' branch')}${div(c.address)}${div([c.phone, c.email].filter(Boolean).join(' · '))}<div><b>GSTIN:</b> <span class="mono">${esc(c.gstin)}</span></div></div><div class="it2"><div class="ttl">TAX INVOICE</div><div class="mono"><b>${esc(s.no)}</b></div><div>${sellWhen(s.at)}</div>${c.state ? div(`Place of supply: ${c.state} (${c.sc})`) : ''}</div></div>
-    <div class="ib"><div><div class="lab2">Billed to</div><b>${esc(s.cust.name)}</b>${div(s.cust.stu ? 'Student ID: ' + s.cust.stu : 'Walk-in customer')}${div(s.cust.phone)}</div><div><div class="lab2">Payment</div><b>${esc(s.status)}</b> · ${esc(s.method)}${div(s.ref && 'Ref: ' + s.ref)}${div('Served by: ' + s.byName)}</div></div>
-    <table><thead><tr><th>#</th><th>Item</th><th>HSN</th>${['Qty', 'Rate', 'Taxable value', `CGST ${half}%`, `SGST ${half}%`, 'Amount'].map((h) => `<th class="r">${h}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>
-    <div class="itot"><div class="words"><div class="lab2">Amount in words</div>${esc(s.words)}</div><div class="tt"><div><span>Taxable value</span><b>${inr(s.taxable)}</b></div><div><span>CGST @ ${half}%</span><b>${inr(s.cgst)}</b></div><div><span>SGST @ ${half}%</span><b>${inr(s.sgst)}</b></div><div class="g"><span>Total</span><b>${inr(s.total)}</b></div></div></div>
-    <div class="ift">GST charged at ${s.gstPct}% (CGST ${half}% + SGST ${half}%). This is a computer-generated invoice and does not require a signature.</div></div>`,
+    foot: `<button class="btn" data-act="closeModal">Close</button>${m.fresh ? '<button class="btn" data-act="sellNew">New sale</button>' : ''}<button class="btn" data-act="sellCopy">Copy details</button><button class="btn" data-act="sellPrint" data-id="${esc(s.id)}">${ic('file')} Print</button><button class="btn" data-act="sellPdf" data-id="${esc(s.id)}" data-kind="receipt">${ic('download')} Receipt PDF</button><button class="btn primary" data-act="sellPdf" data-id="${esc(s.id)}" data-kind="invoice">${ic('download')} Invoice PDF</button>`,
+    body: `<div class="seg" style="margin-bottom:12px">${t('invoice', 'Tax invoice')}${t('receipt', 'Receipt')}</div>${doc}`,
   };
 };
 
@@ -426,7 +487,7 @@ PAGES.sellInvoices = () => {
   sellLoadInvoices();
   const v = SELL.inv,
     d = v.data;
-  const act = `${sellBranchPick('sellInvBranch', v.branch, true)}<input class="fi" type="search" id="sellinvq" data-input="sellInvQ" placeholder="Search invoice, customer, phone" value="${esc(v.q)}" style="min-width:230px" aria-label="Search invoices">${can('item_sales', 'C') ? `<button class="btn primary" data-act="go" data-page="itemSell">${ic('plus')} New sale</button>` : ''}`;
+  const act = `${sellBranchPick('sellInvBranch', v.branch, true)}<input class="fi" type="search" id="sellinvq" data-input="sellInvQ" placeholder="Search invoice, customer, phone" value="${esc(v.q)}" style="min-width:230px" aria-label="Search invoices">${['from', 'to'].map((k) => `<label class="row sm muted">${k === 'from' ? 'From' : 'To'} <input class="fi" type="date" id="sellinv_${k}" name="${k}" value="${v[k]}" data-change="sellInvDay"></label>`).join('')}${can('item_sales', 'C') ? `<button class="btn primary" data-act="go" data-page="itemSell">${ic('plus')} New sale</button>` : ''}`;
   const head = ph('Item Sell – Invoices', 'GST invoices issued for item sales', act);
   if (!d) return head + card('', v.error ? emptyBox('Could not load the invoices', v.error) : emptyBox('Loading…', ''));
   const sum = (l, x) => `<div class="it"><small>${l}</small><b class="num">${x}</b></div>`;
@@ -461,8 +522,9 @@ PAGES.sellInvoices = () => {
         d.sales,
         {
           ps: 12,
-          et: v.q ? 'No invoices match' : 'No invoices yet',
-          ed: v.q ? 'Try another search.' : 'Completed sales appear here.',
+          flt: 0, // filtered on the server
+          et: v.q || v.from || v.to ? 'No invoices match' : 'No invoices yet',
+          ed: v.q || v.from || v.to ? 'Try another search or date.' : 'Completed sales appear here.',
         },
       ) +
         (d.count > d.sales.length
@@ -482,6 +544,12 @@ INP.sellInvQ = (el) => {
     sellLoadInvoices(true);
   }, 300);
 };
+CHG.sellInvDay = (el) => {
+  if (el.value && el.value < '2000') return; // the year is still being typed
+  SELL.inv[el.name] = el.value;
+  if (S.tbl.sinv) S.tbl.sinv.page = 1;
+  sellLoadInvoices(true);
+};
 CHG.sellInvBranch = (el) => {
   SELL.inv.branch = el.value;
   if (S.tbl.sinv) S.tbl.sinv.page = 1;
@@ -495,7 +563,6 @@ PAGES.sellInventory = () => {
   const st = SELL,
     b = sellBranchId(),
     q = st.stockQ.trim().toLowerCase(),
-    pct = st.data.gstPct,
     edit = can('inventory', 'E'),
     del = can('inventory', 'D');
   const items = st.data.items.filter((i) => !q || (i.name + ' ' + i.sku + ' ' + i.cat).toLowerCase().includes(q));
@@ -520,8 +587,21 @@ PAGES.sellInventory = () => {
           { h: 'HSN', f: (i) => `<span class="mono">${esc(i.hsn)}</span>` },
           { h: 'Price (excl. GST)', f: (i) => inr(i.price), r: 1, s: (i) => i.price },
           {
-            h: `Price incl. ${pct}% GST`,
-            f: (i) => `<span class="muted">${inr(sellTotals([{ qty: 1, rate: i.price }]).total)}</span>`,
+            h: 'GST',
+            f: (i) => {
+              const t = sellTax(i);
+              return t
+                ? `<span style="white-space:nowrap">CGST ${t.c}% + SGST ${t.s}%</span>`
+                : bdg('Not set', 'warn');
+            },
+            s: (i) => (sellTax(i) ? sellTax(i).c + sellTax(i).s : -1),
+          },
+          {
+            h: 'Price incl. GST',
+            f: (i) =>
+              sellTax(i)
+                ? `<span class="muted">${inr(sellTotals([{ qty: 1, rate: i.price, cgstPct: +i.cgstPct, sgstPct: +i.sgstPct }]).total)}</span>`
+                : '—',
             r: 1,
           },
           { h: 'Stock', f: (i) => sellStock(i, b), r: 1, s: (i) => sellStock(i, b) },
@@ -536,7 +616,7 @@ PAGES.sellInventory = () => {
           },
         ],
         items,
-        { ps: 14, et: 'No items', ed: q ? 'No items match your search.' : 'Add the items this branch sells.' },
+        { ps: 14, q: 0, et: 'No items', ed: q ? 'No items match your search.' : 'Add the items this branch sells.' },
       ),
       { np: 1 },
     )
@@ -589,6 +669,14 @@ function sellSave(form, method, path, body, done) {
       else toast(e.message, 'err');
     });
 }
+const sellTaxAdmin = () => me()?.role === SELL.data.taxRole;
+/** CGST % and SGST % of an item: only the System Administrator enters them; others see them read-only. */
+function sellTaxFields(i) {
+  const admin = sellTaxAdmin(),
+    help = admin ? 'Percent, e.g. 9 (0 for exempt items)' : 'Set by the System Administrator';
+  const o = (v) => ({ t: 'number', min: 0, max: 50, step: '0.001', v: v ?? '', req: admin ? 1 : 0, dis: admin ? 0 : 1, help });
+  return F('CGST %', 'cgstPct', o(i?.cgstPct)) + F('SGST %', 'sgstPct', o(i?.sgstPct));
+}
 MODALS.sellItem = (m) => {
   const i = m.id ? sellItem(m.id) : null;
   const last = i
@@ -606,12 +694,14 @@ MODALS.sellItem = (m) => {
     title: i ? 'Edit item – ' + i.sku : 'Add item',
     form: 'sellItem',
     ok: i ? 'Save item' : 'Add item',
-    body: `<input type="hidden" name="id" value="${i ? i.id : ''}"><div class="fgrid">${F('Item name', 'name', { v: i?.name, req: 1, full: 1 })}${F('SKU', 'sku', { v: i?.sku, req: 1, help: 'Unique code, e.g. KIT-ROB-03' })}${F('Category', 'cat', { opts: SELL.data.cats, v: i?.cat })}${F('HSN code', 'hsn', { v: i?.hsn, req: 1, help: '4, 6 or 8 digits' })}${F('Price excl. GST (₹)', 'price', { t: 'number', min: 0.01, step: '0.01', v: i?.price, req: 1, help: 'GST ' + SELL.data.gstPct + '% is added at the sale' })}${F('Reorder level', 'reorder', { t: 'number', min: 0, step: '1', v: i ? i.reorder : 5 })}${last}</div>${i ? '<p class="muted xs">Name, price and status apply to every branch. Invoices already issued do not change.</p>' : ''}`,
+    body: `<input type="hidden" name="id" value="${i ? i.id : ''}"><div class="fgrid">${F('Item name', 'name', { v: i?.name, req: 1, full: 1 })}${F('SKU', 'sku', { v: i?.sku, req: 1, help: 'Unique code, e.g. KIT-ROB-03' })}${F('Category', 'cat', { opts: SELL.data.cats, v: i?.cat })}${F('HSN code', 'hsn', { v: i?.hsn, req: 1, help: '4, 6 or 8 digits' })}${F('Price excl. GST (₹)', 'price', { t: 'number', min: 0.01, step: '0.01', v: i?.price, req: 1, help: 'CGST and SGST are added at the sale' })}${sellTaxFields(i)}${F('Reorder level', 'reorder', { t: 'number', min: 0, step: '1', v: i ? i.reorder : 5 })}${last}</div>${i ? '<p class="muted xs">Name, price, GST and status apply to every branch. Invoices already issued do not change.</p>' : ''}${sellTaxAdmin() ? '' : '<p class="muted xs">Only the System Administrator sets the CGST and SGST of an item. Until then the item cannot be sold.</p>'}`,
   };
 };
 SUB.sellItem = (d, f) => {
-  if (!need(f, d, ['name', 'sku', 'hsn', 'price'])) return;
+  const admin = sellTaxAdmin();
+  if (!need(f, d, ['name', 'sku', 'hsn', 'price'].concat(admin ? ['cgstPct', 'sgstPct'] : []))) return;
   const item = { name: d.name, sku: d.sku, cat: d.cat, hsn: d.hsn, price: d.price, reorder: d.reorder };
+  if (admin) Object.assign(item, { cgstPct: d.cgstPct, sgstPct: d.sgstPct });
   if (d.id)
     sellSave(
       f,

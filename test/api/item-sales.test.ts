@@ -3,11 +3,23 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { setup, USERS, doc, type TestCtx } from '../helpers/app';
 import { financialYear, inWords, saleTotals } from '../../src/domain/item-sales';
+import { saleBillingDoc } from '../../src/domain/item-docs';
+import { invoicePdf, receiptPdf } from '../../src/domain/billing-docs';
+import { PDFDocument } from 'pdf-lib';
 
 let t: TestCtx;
 const call = async (email: string, method: string, path: string, body?: any) =>
   t.call(method, '/api/v1/sell' + path, { token: await t.login(email), body });
-const KIT = { name: 'Robotics Kit', sku: 'kit-rob-01', cat: 'DIY kits', hsn: '9503', price: 1850, reorder: 5 };
+const KIT = {
+  name: 'Robotics Kit',
+  sku: 'kit-rob-01',
+  cat: 'DIY kits',
+  hsn: '9503',
+  price: 1850,
+  reorder: 5,
+  cgstPct: 9,
+  sgstPct: 9,
+};
 const addItem = async (over: any = {}, open: any = { BLR: 10 }) => {
   const r = await call(USERS.admin, 'POST', '/items', { ...KIT, ...over, open });
   expect(r.status, r.text).toBe(201);
@@ -149,6 +161,97 @@ describe('item sales', () => {
   });
 });
 
+describe('GST per item', () => {
+  it('charges each item its own CGST and SGST, and issues the fee-style invoice and receipt', async () => {
+    const a = await addItem();
+    const b = await addItem({ sku: 'TEE-1', name: 'LOF T-shirt', cat: 'Apparel', hsn: '6109', price: 200, cgstPct: 2.5, sgstPct: 2.5 });
+    expect(b).toMatchObject({ cgstPct: 2.5, sgstPct: 2.5 });
+    // 1 kit: 1850 + 166.50 + 166.50; 2 shirts: 400 + 10 + 10
+    const r = await call(USERS.layla, 'POST', '/sales', sale([{ id: a.id, qty: 1 }, { id: b.id, qty: 2 }], 2603));
+    expect(r.status, r.text).toBe(201);
+    const s = r.body.sale;
+    expect(s).toMatchObject({ taxable: 2250, cgst: 176.5, sgst: 176.5, total: 2603, gstPct: null });
+    expect(s.lines.map((l: any) => [l.cgstPct, l.sgstPct, l.cgst])).toEqual([
+      [9, 9, 166.5],
+      [2.5, 2.5, 10],
+    ]);
+    const docs = await call(USERS.layla, 'GET', `/sales/${s.id}/docs`);
+    expect(docs.status).toBe(200);
+    expect(docs.body.invoice).toContain('Tax Invoice');
+    expect(docs.body.invoice).toContain('GST summary');
+    expect(docs.body.invoice).toContain('9% + 9%');
+    expect(docs.body.invoice).toContain('2.5% + 2.5%');
+    expect(docs.body.invoice).toContain(s.no);
+    expect(docs.body.receipt).toContain('Payment history');
+    expect(docs.body.receipt).toContain('RC-' + s.no.replace(/\//g, '-'));
+    for (const f of ['invoice.pdf', 'receipt.pdf']) {
+      const pdf = await call(USERS.layla, 'GET', `/sales/${s.id}/${f}`);
+      expect(pdf.status, f).toBe(200);
+      expect(pdf.text.startsWith('%PDF')).toBe(true);
+    }
+    const page = await call(USERS.layla, 'GET', `/sales/${s.id}/receipt`);
+    expect(page.status).toBe(200);
+    expect(page.text).toContain('Receipt');
+  });
+
+  it('one rate on the whole invoice keeps it in the GST summary headings; a long cart goes on to a second page', async () => {
+    const items = [];
+    for (let k = 0; k < 14; k++) items.push(await addItem({ sku: 'P-' + k, name: 'Pencil ' + k, price: 10, cgstPct: 6, sgstPct: 6 }));
+    const r = await call(USERS.layla, 'POST', '/sales', sale(items.map((i) => ({ id: i.id, qty: 1 })), 156.8));
+    expect(r.status, r.text).toBe(201);
+    expect(r.body.sale.gstPct).toBe(12);
+    const docs = (await call(USERS.layla, 'GET', `/sales/${r.body.sale.id}/docs`)).body;
+    expect(docs.invoice).toContain('CGST @ 6%');
+    expect(docs.invoice).toContain('SGST @ 6%');
+    expect((await call(USERS.layla, 'GET', `/sales/${r.body.sale.id}/invoice.pdf`)).status).toBe(200);
+    const pages = async (bytes: Uint8Array) => (await PDFDocument.load(bytes)).getPageCount();
+    const d = saleBillingDoc(r.body.sale);
+    expect(await pages(await invoicePdf(d))).toBeGreaterThan(1);
+    expect(await pages(await receiptPdf(d))).toBeGreaterThan(1);
+  });
+
+  it('only the System Administrator sets the GST; an item without it cannot be sold', async () => {
+    const miss = await call(USERS.admin, 'POST', '/items', { ...KIT, sku: 'NO-TAX', cgstPct: '', open: {} });
+    expect(miss.status).toBe(422);
+    expect(miss.body.details.field).toBe('cgstPct');
+    expect((await call(USERS.admin, 'POST', '/items', { ...KIT, sku: 'BIG', sgstPct: 60, open: {} })).body.details.field).toBe('sgstPct');
+    // Reception allowed to manage the inventory still cannot set or change the tax
+    await t.sql("UPDATE settings SET data=json_set(data,'$.inventory.Reception','VCE') WHERE key='perms'");
+    const add = await call(USERS.layla, 'POST', '/items', { ...KIT, sku: 'BAG-1', cgstPct: 1, sgstPct: 1, open: { BLR: 5 } });
+    expect(add.status, add.text).toBe(201);
+    expect(add.body.item).toMatchObject({ cgstPct: null, sgstPct: null });
+    const sold = await call(USERS.layla, 'POST', '/sales', sale([{ id: add.body.item.id, qty: 1 }], 1850));
+    expect(sold.status).toBe(409);
+    expect(sold.body.error).toMatch(/no GST rate yet/);
+    await call(USERS.layla, 'PUT', '/items/' + add.body.item.id, { ...KIT, sku: 'BAG-1', cgstPct: 1, sgstPct: 1 });
+    expect(await doc(t, 'item', add.body.item.id)).toMatchObject({ cgstPct: null, sgstPct: null });
+    const set = await call(USERS.admin, 'PUT', '/items/' + add.body.item.id, { ...KIT, sku: 'BAG-1', cgstPct: 6, sgstPct: 6 });
+    expect(set.status, set.text).toBe(200);
+    const k = await call(USERS.layla, 'PUT', '/items/' + add.body.item.id, { ...KIT, sku: 'BAG-1', price: 1900, cgstPct: 0, sgstPct: 0 });
+    expect(k.body.item).toMatchObject({ price: 1900, cgstPct: 6, sgstPct: 6 });
+    expect((await call(USERS.layla, 'POST', '/sales', sale([{ id: add.body.item.id, qty: 1 }], 2128))).status).toBe(201);
+    expect((await call(USERS.layla, 'GET', '')).body.taxRole).toBe('System Administrator');
+  });
+
+  it('an item saved before rates were set per item keeps CGST 9% + SGST 9%', async () => {
+    const i = await addItem();
+    await t.sql("UPDATE docs SET data=json_remove(data,'$.cgstPct','$.sgstPct') WHERE type='item' AND id=?", i.id);
+    expect((await call(USERS.layla, 'GET', '')).body.items[0]).toMatchObject({ cgstPct: 9, sgstPct: 9 });
+    const r = await call(USERS.layla, 'POST', '/sales', sale([{ id: i.id, qty: 1 }], 2183));
+    expect(r.status, r.text).toBe(201);
+    expect(r.body.sale).toMatchObject({ cgst: 166.5, sgst: 166.5, gstPct: 18 });
+  });
+
+  it('shows an invoice issued before rates were set per item at its own rate', async () => {
+    const i = await addItem();
+    const s = (await call(USERS.layla, 'POST', '/sales', sale([{ id: i.id, qty: 1 }], 2183))).body.sale;
+    await t.sql("UPDATE docs SET data=json_remove(data,'$.lines[0].cgstPct','$.lines[0].sgstPct') WHERE type='sale' AND id=?", s.id);
+    const docs = (await call(USERS.layla, 'GET', `/sales/${s.id}/docs`)).body;
+    expect(docs.invoice).toContain('CGST @ 9%');
+    expect((await call(USERS.layla, 'GET', `/sales/${s.id}/receipt.pdf`)).status).toBe(200);
+  });
+});
+
 describe('inventory', () => {
   it('validates items and keeps SKUs unique', async () => {
     const i = await addItem();
@@ -257,8 +360,8 @@ describe('records', () => {
 
   it('works out tax per line, the financial year and the amount in words', () => {
     const x = saleTotals([
-      { qty: 3, rate: 33.33 },
-      { qty: 1, rate: 0.05 },
+      { qty: 3, rate: 33.33, cgstPct: 9, sgstPct: 9 },
+      { qty: 1, rate: 0.05, cgstPct: 9, sgstPct: 9 },
     ]);
     expect(x).toMatchObject({ taxable: 100.04, cgst: 9, sgst: 9, total: 118.04 });
     expect(x.total).toBeCloseTo(
@@ -271,5 +374,54 @@ describe('records', () => {
       'INR One Crore Twenty Three Lakh Forty Five Thousand Six Hundred Seventy Eight and Ninety Paise Only',
     );
     expect(inWords(100)).toBe('INR One Hundred Only');
+  });
+});
+
+describe('date filters', () => {
+  it('invoices: whole days in India time, list and totals alike', async () => {
+    const i = await addItem();
+    const a = (await call(USERS.layla, 'POST', '/sales', sale([{ id: i.id, qty: 1 }], 2183))).body.sale;
+    const b = (await call(USERS.layla, 'POST', '/sales', sale([{ id: i.id, qty: 1 }], 2183))).body.sale;
+    const at = (id: string, iso: string) =>
+      t.sql("UPDATE docs SET at=?, data=json_set(data,'$.at',?) WHERE type='sale' AND id=?", iso, iso, id);
+    await at(a.id, '2026-12-01T18:29:00.000Z'); // 23:59 on 1 December in India
+    await at(b.id, '2026-12-01T18:31:00.000Z'); // 00:01 on 2 December
+    const find = async (q: string) => (await call(USERS.layla, 'GET', '/sales?' + q)).body;
+    const one = await find('from=2026-12-01&to=2026-12-01');
+    expect(one.sales.map((s: any) => s.id)).toEqual([a.id]);
+    expect(one).toMatchObject({ count: 1, total: 2183 });
+    expect((await find('from=2026-12-02')).sales.map((s: any) => s.id)).toEqual([b.id]);
+    expect((await find('to=2026-11-30')).count).toBe(0);
+    expect((await find("from=x' OR 1=1")).count).toBe(2); // not a date: ignored
+  });
+
+  it('database viewer: by the date column of the table, also in the export', async () => {
+    const token = await t.login(USERS.admin);
+    const get = (path: string) => t.call('GET', '/api/v1/admin/db/' + path, { token });
+    const tables = (await get('tables')).body.datasets;
+    const col = (name: string) => tables.find((x: any) => x.name === name).date;
+    expect([col('leads'), col('students'), col('tasks'), col('targets'), col('sequences')]).toEqual([
+      'enquiry_at',
+      'registered_on',
+      'due',
+      '',
+      '',
+    ]);
+    for (const d of tables) expect((await get(`rows?name=${d.name}&from=2026-01-01&to=2027-12-31`)).status, d.name).toBe(200);
+    const all = (await get('rows?name=leads&limit=500')).body;
+    const n = all.columns.indexOf('enquiry_at');
+    const day = (v: string) => new Date(Date.parse(v) + 4 * 36e5).toISOString().slice(0, 10);
+    const pick = day(all.rows[0][n]);
+    const some = (await get(`rows?name=leads&limit=500&from=${pick}&to=${pick}`)).body;
+    expect(some.total).toBe(all.rows.filter((r: any) => day(r[n]) === pick).length);
+    expect(some.total).toBeLessThan(all.total);
+    expect((await get(`rows.csv?name=leads&from=${pick}&to=${pick}`)).text.trim().split('\r\n').length).toBe(some.total + 1);
+  });
+
+  it('payment links: created between two days', async () => {
+    const token = await t.login(USERS.khalid);
+    const r = await t.call('GET', '/api/v1/payments/link-list?from=2026-01-01&to=2026-01-02&q=a', { token });
+    expect(r.status, r.text).toBe(200);
+    expect(r.body.total).toBe(0);
   });
 });
