@@ -376,7 +376,12 @@ function zipStore(files) {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
 }
-function sheetXml(rows, widths) {
+/** merges: ranges such as 'A2:A4'; the first cell of each gets style 2 (centred vertically), the others stay empty. */
+function sheetXml(rows, widths, merges) {
+  var top = {};
+  (merges || []).forEach(function (m) {
+    top[m.split(':')[0]] = 1;
+  });
   var L = function (i) {
     var s = '';
     i++;
@@ -408,7 +413,7 @@ function sheetXml(rows, widths) {
                 : '<c r="' +
                     L(ci) +
                     (ri + 1) +
-                    (/\n/.test(String(v)) ? '" s="1' : '') + // style 1: wrap text, so each line shows on its own line
+                    (top[L(ci) + (ri + 1)] ? '" s="2' : /\n/.test(String(v)) ? '" s="1' : '') + // style 1: wrap text, so each line shows on its own line
                     '" t="inlineStr"><is><t xml:space="preserve">' +
                     xmlEsc(v) +
                     '</t></is></c>';
@@ -418,7 +423,19 @@ function sheetXml(rows, widths) {
         );
       })
       .join('') +
-    '</sheetData></worksheet>'
+    '</sheetData>' +
+    (merges && merges.length
+      ? '<mergeCells count="' +
+        merges.length +
+        '">' +
+        merges
+          .map(function (m) {
+            return '<mergeCell ref="' + m + '"/>';
+          })
+          .join('') +
+        '</mergeCells>'
+      : '') +
+    '</worksheet>'
   );
 }
 /** Workbook parts for the template (also used by the test of the reader). */
@@ -966,13 +983,14 @@ function xlsxBook(sheets) {
           '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
           '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
           '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-          '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
-          '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf></cellXfs>' +
+          '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+          '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf>' +
+          '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf></cellXfs>' +
           '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
       },
     ].concat(
       sheets.map(function (x, i) {
-        return { name: 'xl/worksheets/sheet' + (i + 1) + '.xml', text: sheetXml(x.rows, x.widths) };
+        return { name: 'xl/worksheets/sheet' + (i + 1) + '.xml', text: sheetXml(x.rows, x.widths, x.merges) };
       }),
     ),
   );
@@ -1255,22 +1273,42 @@ ACT.leadExportGo = function (d) {
         r.rows.forEach(function (x) {
           who[x.id] = x;
         });
-        sheets.push({
-          name: 'Communication log',
-          rows: [
+        // One group per lead: Lead ID, student and parent once (merged down), its communications beside them
+        var logRows = [
             EXP_LOG_COLS.map(function (c) {
               return c[1];
             }),
-          ].concat(
-            (r.comms || []).map(function (e) {
-              var l = who[e.lead] || {};
-              return EXP_LOG_COLS.map(function (c) {
+          ],
+          merges = [],
+          ent = r.comms || [];
+        for (var i = 0; i < ent.length; ) {
+          var j = i;
+          while (j + 1 < ent.length && ent[j + 1].lead === ent[i].lead) j++;
+          for (var k = i; k <= j; k++) {
+            var e = ent[k],
+              l = who[e.lead] || {};
+            logRows.push(
+              EXP_LOG_COLS.map(function (c) {
+                if (k > i && (c[0] === 'lead' || c[0] === 'student' || c[0] === 'parent')) return '';
                 var v = c[0] === 'student' || c[0] === 'parent' ? l[c[0]] : e[c[0]];
                 v = v == null ? '' : String(v);
                 return v.length > 32000 ? v.slice(0, 32000) + '…' : v;
-              });
-            }),
-          ),
+              }),
+            );
+          }
+          if (j > i) {
+            var r1 = logRows.length - (j - i),
+              r2 = logRows.length;
+            ['A', 'B', 'C'].forEach(function (col) {
+              merges.push(col + r1 + ':' + col + r2);
+            });
+          }
+          i = j + 1;
+        }
+        sheets.push({
+          name: 'Communication log',
+          rows: logRows,
+          merges: merges,
           widths: [14, 20, 20, 17, 12, 11, 18, 30, 10, 18, 90, 40],
         });
         notes.push(
