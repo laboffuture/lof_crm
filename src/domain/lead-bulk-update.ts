@@ -10,6 +10,7 @@ import { sha256Hex } from '../lib/crypto';
 import { nowIso } from '../lib/db';
 import { staffBranches } from '../lib/auth';
 import { auditStmt } from './core';
+import { leadComms, type CommEntry } from './lead-comm-log';
 import { IMPORT_CATS, importPhone, parseDay, parseReceived, txt, yesNo } from './lead-import';
 
 export const EXPORT_MAX = 10000;
@@ -93,8 +94,12 @@ const ddmmyyyy = (iso: string, cur?: string) => {
   return `${p(t.getUTCDate())}/${p(t.getUTCMonth() + 1)}/${t.getUTCFullYear()} ${p(t.getUTCHours())}:${p(t.getUTCMinutes())}:${p(t.getUTCSeconds())}`;
 };
 
-/** Rows for the export sheet, in the order of the ids given (the order of the filtered list on screen). */
-export async function exportLeads(repo: Repo, ids: string[]) {
+/**
+ * Rows for the export sheet, in the order of the ids given (the order of the filtered list on screen).
+ * With `comms`, each row also gets the lead's communication counts and log, and `comms` collects one entry per
+ * communication (for the Communication log sheet), in the same lead order.
+ */
+export async function exportLeads(repo: Repo, ids: string[], o: { comms?: CommEntry[] } = {}) {
   const [branches, programs, staff] = await Promise.all([
     repo.many<any>('branch'),
     repo.many<any>('program'),
@@ -103,7 +108,8 @@ export async function exportLeads(repo: Repo, ids: string[]) {
   const bById = new Map(branches.map((b) => [b.id, b])),
     pName = new Map(programs.map((p) => [p.id, p.name])),
     sName = new Map(staff.map((s) => [s.id, s.name]));
-  const rows: any[] = [];
+  const rows: any[] = [],
+    curs: { id: string; cur?: string }[] = [];
   for (const id of ids) {
     const r = await repo.db
       .prepare("SELECT data, updated_at FROM docs WHERE type='lead' AND id=?")
@@ -139,6 +145,22 @@ export async function exportLeads(repo: Repo, ids: string[]) {
       updated: ddmmyyyy(r.updated_at, b?.cur),
       check: await leadCheck(l),
     });
+    curs.push({ id: l.id, cur: b?.cur });
+  }
+  if (o.comms) {
+    const by = await leadComms(repo, curs);
+    for (const row of rows) {
+      const g = by.get(row.id);
+      Object.assign(row, {
+        commTotal: g?.total || 0,
+        commWa: g?.wa || 0,
+        commEmail: g?.email || 0,
+        commCalls: g?.calls || 0,
+        commLast: g?.last || '',
+        commLog: g?.log || '',
+      });
+      if (g) o.comms.push(...g.entries);
+    }
   }
   return rows;
 }

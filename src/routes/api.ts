@@ -56,6 +56,7 @@ import { receiptPage } from './receipt';
 import { loadBillingDoc, invoicePdf, receiptPdf, docFileNames } from '../domain/billing-docs';
 import { importLeads, IMPORT_MAX } from '../domain/lead-import';
 import { exportLeads, bulkUpdateLeads, EXPORT_MAX, UPDATE_MAX } from '../domain/lead-bulk-update';
+import type { CommEntry } from '../domain/lead-comm-log';
 
 export const api = new Hono<AppEnv>();
 api.use('*', requireAuth);
@@ -267,21 +268,23 @@ const onlySysAdmin = (c: any) => {
 };
 api.post('/leads/export', async (c) => {
   onlySysAdmin(c);
-  const body = await c.req.json<{ ids?: unknown }>().catch(() => ({}) as any);
+  const body = await c.req.json<{ ids?: unknown; comms?: unknown }>().catch(() => ({}) as any);
   const ids = Array.isArray(body.ids)
     ? ([...new Set(body.ids.map((x: unknown) => String(x)).filter(Boolean))] as string[])
     : [];
   if (!ids.length) throw new HttpError(400, 'No leads to export');
   if (ids.length > EXPORT_MAX) throw new HttpError(413, `At most ${EXPORT_MAX} leads per export – narrow the filters`);
-  const rows = await exportLeads(c.get('repo'), ids);
+  const withComms = body.comms === true;
+  const comms: CommEntry[] = [];
+  const rows = await exportLeads(c.get('repo'), ids, withComms ? { comms } : {});
   await addAudit(
     c.get('repo'),
     'Leads exported',
     'Export',
-    `${rows.length} leads exported to Excel`,
+    `${rows.length} leads exported to Excel${withComms ? ` with the communication log (${comms.length} communications)` : ''}`,
     c.get('user').name,
   );
-  return c.json({ rows });
+  return c.json(withComms ? { rows, comms } : { rows });
 });
 api.post('/leads/bulk-update', async (c) => {
   onlySysAdmin(c);

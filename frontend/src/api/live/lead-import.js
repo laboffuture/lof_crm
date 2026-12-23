@@ -101,7 +101,8 @@ var hdrKey = function (h) {
     .replace(/[^a-z]/g, '');
 };
 function xmlEsc(v) {
-  return String(v).replace(/[&<>"]/g, function (c) {
+  // control characters (other than tab and line breaks) are not allowed in XML and would break the workbook
+  return String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').replace(/[&<>"]/g, function (c) {
     return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
   });
 }
@@ -407,6 +408,7 @@ function sheetXml(rows, widths) {
                 : '<c r="' +
                     L(ci) +
                     (ri + 1) +
+                    (/\n/.test(String(v)) ? '" s="1' : '') + // style 1: wrap text, so each line shows on its own line
                     '" t="inlineStr"><is><t xml:space="preserve">' +
                     xmlEsc(v) +
                     '</t></is></c>';
@@ -906,7 +908,9 @@ function xlsxBook(sheets) {
           M +
           'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="' +
           sh +
-          'sheet.main+xml"/>' +
+          'sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="' +
+          sh +
+          'styles+xml"/>' +
           n
             .map(function (k) {
               return '<Override PartName="/xl/worksheets/sheet' + k + '.xml" ContentType="' + sh + 'worksheet+xml"/>';
@@ -949,7 +953,22 @@ function xlsxBook(sheets) {
               return '<Relationship Id="rId' + k + '" Type="' + ws + '" Target="worksheets/sheet' + k + '.xml"/>';
             })
             .join('') +
-          '</Relationships>',
+          '<Relationship Id="rIdStyles" Type="' +
+          M +
+          'officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
+      },
+      {
+        name: 'xl/styles.xml',
+        text:
+          '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="' +
+          M +
+          'spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>' +
+          '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+          '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+          '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+          '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+          '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf></cellXfs>' +
+          '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
       },
     ].concat(
       sheets.map(function (x, i) {
@@ -1119,22 +1138,90 @@ ACT.impReport = function () {
 };
 // Leads → Export (System Administrator): the leads in the current filtered view, Lead ID in column 2. Edit the cells
 // and upload the same file through Import leads to update them (bulk update).
+// Communication columns added after the lead columns when the export is "with communication log". Bulk update
+// ignores them (shown as "Columns not used"), so the same file can still be uploaded to update leads.
+var EXP_COMM_COLS = [
+  ['commTotal', 'Communications (total)'],
+  ['commWa', 'WhatsApp messages'],
+  ['commEmail', 'E-mails'],
+  ['commCalls', 'Phone calls'],
+  ['commLast', 'Last communication on'],
+  ['commLog', 'Communication log (date · mode · direction · status · details · by · message)'],
+];
+var EXP_LOG_COLS = [
+  ['lead', 'Lead ID'],
+  ['student', 'Student name'],
+  ['parent', 'Parent name'],
+  ['when', 'Date and time'],
+  ['mode', 'Mode'],
+  ['dir', 'Direction'],
+  ['status', 'Status'],
+  ['about', 'Template / subject / call outcome'],
+  ['dur', 'Call duration'],
+  ['by', 'Done by'],
+  ['text', 'Message / call notes'],
+  ['remarks', 'Remarks'],
+];
+// Leads → Export first asks whether the communication log goes with it.
 ACT.leadExport = function () {
   if (!isSysAdminImp()) return toast('Only a System Administrator can export leads', 'err');
-  var ids = (typeof filteredLeads === 'function' ? filteredLeads() : []).map(function (l) {
+  var n = (typeof filteredLeads === 'function' ? filteredLeads() : []).length;
+  if (!n) return toast('No leads in the current view to export', 'err');
+  openModal('leadExportAsk', { n: n });
+};
+MODALS.leadExportAsk = function (m) {
+  var card = function (comms, title, text) {
+    return (
+      '<button type="button" class="card" data-act="leadExportGo" data-comms="' +
+      comms +
+      '" style="text-align:left;padding:14px;border:1px solid var(--line);border-radius:8px;cursor:pointer;background:var(--card,transparent);color:inherit;font:inherit">' +
+      '<b style="display:flex;align-items:center;gap:8px;margin-bottom:6px">' +
+      ic('download') +
+      ' ' +
+      title +
+      '</b><span class="muted xs">' +
+      text +
+      '</span></button>'
+    );
+  };
+  return {
+    title: 'Export ' + m.n + ' lead' + (m.n === 1 ? '' : 's'),
+    body:
+      '<p style="margin-top:0">Do you want the communication log in the export?</p>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px">' +
+      card('0', 'Without communication log', 'The lead details only, as before. The file can be edited and uploaded again to update leads.') +
+      card(
+        '1',
+        'With communication log',
+        'Also every WhatsApp message, e-mail and phone call with each lead – date, mode, direction, status, message and who did it – on the lead\'s row, plus a Communication log sheet with one row per communication.',
+      ) +
+      '</div>',
+    foot: '<button class="btn" data-act="closeModal">Cancel</button>',
+  };
+};
+ACT.leadExportGo = function (d) {
+  if (!isSysAdminImp()) return toast('Only a System Administrator can export leads', 'err');
+  var withComms = !!(d && d.comms === '1');
+  closeModal();
+  var list = typeof filteredLeads === 'function' ? filteredLeads() : [];
+  var ids = list.map(function (l) {
     return l.id;
   });
   if (!ids.length) return toast('No leads in the current view to export', 'err');
-  toast('Preparing ' + ids.length + ' lead' + (ids.length === 1 ? '' : 's') + '…', 'ok');
-  req('POST', '/leads/export', { ids: ids })
+  toast(
+    'Preparing ' + ids.length + ' lead' + (ids.length === 1 ? '' : 's') + (withComms ? ' with the communication log' : '') + '…',
+    'ok',
+  );
+  req('POST', '/leads/export', withComms ? { ids: ids, comms: true } : { ids: ids })
     .then(function (r) {
+      var cols = withComms ? EXP_COLS.concat(EXP_COMM_COLS) : EXP_COLS;
       var rows = [
-        EXP_COLS.map(function (c) {
+        cols.map(function (c) {
           return c[1];
         }),
       ].concat(
         r.rows.map(function (x) {
-          return EXP_COLS.map(function (c) {
+          return cols.map(function (c) {
             return x[c[0]] == null ? '' : String(x[c[0]]);
           });
         }),
@@ -1154,20 +1241,61 @@ ACT.leadExport = function () {
         p2 = function (n) {
           return String(n).padStart(2, '0');
         };
-      saveBlob(
-        xlsxBook([
-          {
-            name: 'Leads',
-            rows: rows,
-            widths: EXP_COLS.map(function (c) {
-              return Math.max(12, Math.min(40, c[1].length + 4));
+      var sheets = [
+        {
+          name: 'Leads',
+          rows: rows,
+          widths: cols.map(function (c) {
+            return c[0] === 'commLog' ? 120 : Math.max(12, Math.min(40, c[1].length + 4));
+          }),
+        },
+      ];
+      if (withComms) {
+        var who = {};
+        r.rows.forEach(function (x) {
+          who[x.id] = x;
+        });
+        sheets.push({
+          name: 'Communication log',
+          rows: [
+            EXP_LOG_COLS.map(function (c) {
+              return c[1];
             }),
-          },
-          { name: 'How to update', rows: notes, widths: [120] },
-        ]),
-        'leads-export-' + t.getFullYear() + p2(t.getMonth() + 1) + p2(t.getDate()) + '-' + p2(t.getHours()) + p2(t.getMinutes()) + '.xlsx',
+          ].concat(
+            (r.comms || []).map(function (e) {
+              var l = who[e.lead] || {};
+              return EXP_LOG_COLS.map(function (c) {
+                var v = c[0] === 'student' || c[0] === 'parent' ? l[c[0]] : e[c[0]];
+                v = v == null ? '' : String(v);
+                return v.length > 32000 ? v.slice(0, 32000) + '…' : v;
+              });
+            }),
+          ),
+          widths: [14, 20, 20, 17, 12, 11, 18, 30, 10, 18, 90, 40],
+        });
+        notes.push(
+          [''],
+          ['Communication log: the last columns of the Leads sheet and the Communication log sheet are for information only.'],
+          ['They are not read when the file is uploaded to update leads.'],
+        );
+      }
+      sheets.push({ name: 'How to update', rows: notes, widths: [120] });
+      saveBlob(
+        xlsxBook(sheets),
+        'leads-export-' +
+          (withComms ? 'with-communication-' : '') +
+          t.getFullYear() +
+          p2(t.getMonth() + 1) +
+          p2(t.getDate()) +
+          '-' +
+          p2(t.getHours()) +
+          p2(t.getMinutes()) +
+          '.xlsx',
       );
-      toast(r.rows.length + ' leads exported', 'ok');
+      toast(
+        r.rows.length + ' leads exported' + (withComms ? ' with ' + (r.comms || []).length + ' communications' : ''),
+        'ok',
+      );
     })
     .catch(function (e) {
       toast(e.message, 'err');
