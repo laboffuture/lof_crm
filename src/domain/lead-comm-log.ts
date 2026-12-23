@@ -16,7 +16,10 @@ const when = (iso: string, cur?: string) => {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${p(t.getUTCDate())}/${p(t.getUTCMonth() + 1)}/${t.getUTCFullYear()} ${p(t.getUTCHours())}:${p(t.getUTCMinutes())}`;
 };
-const clean = (s: unknown) => String(s ?? '').replace(/\r\n?/g, '\n').trim();
+const clean = (s: unknown) =>
+  String(s ?? '')
+    .replace(/\r\n?/g, '\n')
+    .trim();
 const flat = (s: unknown) => clean(s).replace(/\s*\n\s*/g, ' ');
 
 export interface CommEntry {
