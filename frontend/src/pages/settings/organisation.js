@@ -143,30 +143,47 @@ CFG.staff = () =>
 ACT.mStaff = (d) => openModal('staff', { id: d.id });
 /** Branches dropdown with tick boxes. Counsellors can have several and work the same way in each of them; the other
  *  roles have one. Only the System Administrator can give a counsellor more than one. */
-const staffBranchesLocked = (s) => me().role !== 'System Administrator' && staffBranches(s).length > 1;
-const staffBranchText = (names) => (names.length ? names.join(', ') : 'Select branches');
+const staffBranchesLocked = (s) =>
+  me().role !== 'System Administrator' && (!!s.allBranches || staffBranches(s).length > 1);
+const staffBranchText = (names, all) => (all ? 'All branches' : names.length ? names.join(', ') : 'Select branches');
 function staffBranchField(s) {
   const on = staffBranches(s),
-    lock = staffBranchesLocked(s);
-  return `<div class="f" data-f="branches"><label id="l_branches">Branches <i>*</i></label><details class="msel"${lock ? ' inert' : ''}><summary aria-labelledby="l_branches v_branches"><span id="v_branches">${esc(staffBranchText(on.map(branchName)))}</span></summary><div class="msel-list">${S.branches
+    lock = staffBranchesLocked(s),
+    all = !!s.allBranches,
+    admin = me().role === 'System Administrator';
+  // "All branches" (System Administrator): any role; the user gets every branch, also the ones added later
+  return `<div class="f" data-f="branches"><label id="l_branches">Branches <i>*</i></label><details class="msel"${lock ? ' inert' : ''}><summary aria-labelledby="l_branches v_branches"><span id="v_branches">${esc(staffBranchText(on.map(branchName), all))}</span></summary><div class="msel-list">${
+    admin || all
+      ? `<label style="font-weight:600;border-bottom:1px solid var(--line);padding-bottom:6px;margin-bottom:4px"><input type="checkbox" name="allBranches" data-change="staffBr"${all ? ' checked' : ''}${admin ? '' : ' disabled'}>All branches</label>`
+      : ''
+  }${S.branches
     .filter((b) => !b.archived || b.id === s.branch)
     .map(
       (b) =>
-        `<label><input type="checkbox" name="x_${b.id}" data-change="staffBr"${on.includes(b.id) ? ' checked' : ''}>${esc(b.name)}</label>`,
+        `<label><input type="checkbox" name="x_${b.id}" data-change="staffBr"${on.includes(b.id) ? ' checked' : ''}${all ? ' disabled' : ''}>${esc(b.name)}</label>`,
     )
     .join(
       '',
     )}</div></details><div class="help">${lock ? 'Only the System Administrator can change this.' : 'Counsellors can have more than one'}</div><div class="fe"></div></div>`;
 }
 CHG.staffBr = (el) => {
-  const boxes = $$('.msel input', el.form),
+  const allBox = el.form.querySelector('.msel input[name=allBranches]'),
+    boxes = $$('.msel input', el.form).filter((x) => x !== allBox),
+    all = !!(allBox && allBox.checked),
     many = el.form.querySelector('[name=role]').value === 'Counsellor' && me().role === 'System Administrator';
-  if (!many && el.type === 'checkbox' && el.checked)
+  if (el === allBox) {
+    // All branches: every branch ticked (and fixed) while it is on; when it is switched off the first one stays
+    boxes.forEach((x, i) => {
+      x.checked = all || i === 0;
+      x.disabled = all;
+    });
+  } else if (!all && !many && el.type === 'checkbox' && el.checked)
     boxes.forEach((x) => {
       if (x !== el) x.checked = false;
     });
   $('#v_branches').textContent = staffBranchText(
     boxes.filter((x) => x.checked).map((x) => branchName(x.name.slice(2))),
+    all,
   );
 };
 MODALS.staff = (m) => {
@@ -214,10 +231,13 @@ SUB.staff = (d, f) => {
   }
   // The current first branch stays first while it is ticked (its currency is used for targets)
   const old = oid ? S.staff.find((s) => s.id === oid) : null;
-  let brs = S.branches.filter((b) => d['x_' + b.id]).map((b) => b.id);
+  const allBr = old && staffBranchesLocked(old) ? !!old.allBranches : !!d.allBranches;
+  let brs = allBr
+    ? S.branches.filter((b) => !b.archived).map((b) => b.id)
+    : S.branches.filter((b) => d['x_' + b.id]).map((b) => b.id);
   if (old && staffBranchesLocked(old)) brs = staffBranches(old);
   else if (old && brs.includes(old.branch)) brs = [old.branch, ...brs.filter((b) => b !== old.branch)];
-  if (!brs.length || (brs.length > 1 && d.role !== 'Counsellor')) {
+  if (!brs.length || (!allBr && brs.length > 1 && d.role !== 'Counsellor')) {
     setErr(f, 'branches', brs.length ? 'Only counsellors can have more than one branch' : 'Select at least one branch');
     return;
   }
@@ -236,6 +256,7 @@ SUB.staff = (d, f) => {
     backup: d.backup,
     programs: S.programs.filter((p) => d['p_' + p.id]).map((p) => p.id),
     extra: brs.slice(1),
+    allBranches: allBr,
     leave: d.avail !== 'Available' && d.lf ? { from: d.lf, to: d.lt, reason: 'Leave' } : null,
   };
   if (oid)
@@ -245,7 +266,10 @@ SUB.staff = (d, f) => {
     );
   else S.staff.push(Object.assign({ id: 'S' + (20 + S.staff.length) }, o));
   closeModal();
-  cfgSave('Staff ' + d.name, d.role + ', ' + brs.map(branchName).join(', ') + ', programmes: ' + o.programs.length);
+  cfgSave(
+    'Staff ' + d.name,
+    d.role + ', ' + (allBr ? 'All branches' : brs.map(branchName).join(', ')) + ', programmes: ' + o.programs.length,
+  );
 };
 /* roles */
 const RES_LABEL = {
@@ -297,7 +321,7 @@ CFG.roles = () => {
       )
         .map(
           (res) =>
-            `<tr><td><b>${RES_LABEL[res] || res}</b></td>${ROLES.map((r) => `<td>${CAPS.map((c) => `<span class="pc ${S.perms[res][r].includes(c[0]) || fixedPerm(res, r, c[0]) ? 'on' : ''}" tabindex="0" title="${c[1]} – ${r}${fixedPerm(res, r, c[0]) ? ' (always on)' : ''}" data-act="permTog" data-res="${res}" data-role="${esc(r)}" data-c="${c[0]}">${c[0]}</span>`).join('')}</td>`).join('')}</tr>`,
+            `<tr><td><b>${RES_LABEL[res] || res}</b></td>${ROLES.map((r) => `<td>${CAPS.map((c) => `<span class="pc ${(S.perms[res][r] || '').includes(c[0]) || fixedPerm(res, r, c[0]) ? 'on' : ''}" tabindex="0" title="${c[1]} – ${r}${fixedPerm(res, r, c[0]) ? ' (always on)' : ''}" data-act="permTog" data-res="${res}" data-role="${esc(r)}" data-c="${c[0]}">${c[0]}</span>`).join('')}</td>`).join('')}</tr>`,
         )
         .join(
           '',

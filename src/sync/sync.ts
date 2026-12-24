@@ -99,6 +99,7 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
   const staffAuth: { id: string; email: string; temp?: string }[] = [];
   const staffGone: string[] = []; // deleted users: login removed, sessions ended
   const staffArchived: string[] = []; // archived users: sessions ended, open work moved to the Unassigned queue
+  const newBranches: string[] = []; // added in this save: given to the users with "All branches"
   const usedApprovals = new Set<string>();
   const cslrMoves: { lead: string; cslr: string | null }[] = [];
   const now = nowIso();
@@ -257,15 +258,46 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
       case 'branches': case 'programs': case 'fees': case 'discounts': case 'staff': {
         if (!P('configuration', o ? 'E' : 'C')) { reject(c, `${user.role} cannot change configuration`); break; }
         if (c.coll === 'staff') {
-          const email = String(d.email || '').trim().toLowerCase();
-          if (!/^\S+@\S+\.\S+$/.test(email)) { reject(c, 'A valid staff e-mail is required'); break; }
-          if (!ALL_ROLES.includes(d.role)) { reject(c, 'Unknown role'); break; }
-          if (!branches.some((b) => b.id === d.branch)) { reject(c, 'Unknown branch'); break; }
+          const email = String(d.email || '')
+            .trim()
+            .toLowerCase();
+          if (!/^\S+@\S+\.\S+$/.test(email)) {
+            reject(c, 'A valid staff e-mail is required');
+            break;
+          }
+          if (!ALL_ROLES.includes(d.role)) {
+            reject(c, 'Unknown role');
+            break;
+          }
+          if (!branches.some((b) => b.id === d.branch)) {
+            reject(c, 'Unknown branch');
+            break;
+          }
+          // "All branches": any role, set by the System Administrator. The other branches are kept in extra (also the
+          // ones added later, see newBranches below), so every branch check (routing, imports, transfers) includes them.
+          const allBr = d.allBranches === true;
+          if (allBr !== (o?.allBranches === true) && user.role !== 'System Administrator') {
+            reject(c, 'Only the System Administrator can give a user all branches');
+            break;
+          }
           // Several branches: counsellors only, existing branches, set by the System Administrator (branch = first, extra = the rest)
-          const extra = d.role === 'Counsellor' && Array.isArray(d.extra) ? [...new Set(d.extra.filter((x: unknown) => typeof x === 'string' && x !== d.branch))] as string[] : [];
-          if (extra.some((x) => !(o?.extra || []).includes(x) && !branches.some((b) => b.id === x && !b.archived))) { reject(c, 'Unknown branch'); break; }
-          if (!same([...(o?.extra || [])].sort(), [...extra].sort()) && user.role !== 'System Administrator') { reject(c, 'Only the System Administrator can give a counsellor more than one branch'); break; }
-          if (extra.length) d.extra = extra; else delete d.extra;
+          const extra = allBr
+            ? branches.filter((b) => !b.archived && b.id !== d.branch).map((b) => b.id)
+            : d.role === 'Counsellor' && Array.isArray(d.extra)
+              ? ([...new Set(d.extra.filter((x: unknown) => typeof x === 'string' && x !== d.branch))] as string[])
+              : [];
+          if (allBr) d.allBranches = true;
+          else delete d.allBranches;
+          if (extra.some((x) => !(o?.extra || []).includes(x) && !branches.some((b) => b.id === x && !b.archived))) {
+            reject(c, 'Unknown branch');
+            break;
+          }
+          if (!allBr && !same([...(o?.extra || [])].sort(), [...extra].sort()) && user.role !== 'System Administrator') {
+            reject(c, 'Only the System Administrator can give a counsellor more than one branch');
+            break;
+          }
+          if (extra.length) d.extra = extra;
+          else delete d.extra;
           d.email = email;
           const clash = await env.DB.prepare('SELECT staff_id FROM staff_auth WHERE email=? AND staff_id<>?').bind(email, d.id).first();
           if (clash) { reject(c, `E-mail ${email} already belongs to another user`); break; }
@@ -276,7 +308,11 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
             notices.push(`Login created for ${d.name}: ${email} / temporary password ${temp} (must be changed at first sign-in)`);
           } else if (String(o.email).toLowerCase() !== email) staffAuth.push({ id: d.id, email });
         }
-        if (c.coll === 'branches' && !/^[A-Z0-9]{2,5}$/.test(d.id)) { reject(c, 'Branch short ID must be 2–5 capital letters or digits'); break; }
+        if (c.coll === 'branches' && !/^[A-Z0-9]{2,5}$/.test(d.id)) {
+          reject(c, 'Branch short ID must be 2–5 capital letters or digits');
+          break;
+        }
+        if (c.coll === 'branches' && !o) newBranches.push(d.id);
         if (c.coll === 'branches') {
           // GST details for the tax invoice (India): GSTIN, PAN, CGST %, SGST %
           const gp = gstProblem(d);
@@ -967,6 +1003,14 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
     await env.DB.prepare('DELETE FROM staff_auth WHERE staff_id=?').bind(id).run();
     await env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE staff_id=? AND revoked_at IS NULL').bind(now, id).run();
   }
+  if (newBranches.length)
+    for (const s of await repo.many<any>('staff', "json_extract(data,'$.allBranches')=1")) {
+      const extra = [...new Set([...(Array.isArray(s.extra) ? s.extra : []), ...newBranches])].filter((b) => b !== s.branch);
+      if (extra.length === (s.extra || []).length) continue;
+      s.extra = extra;
+      await repo.put('staff', s);
+      extraDocs.push({ coll: 'staff', doc: s });
+    }
   for (const id of staffArchived) {
     await env.DB.prepare('UPDATE sessions SET revoked_at=? WHERE staff_id=? AND revoked_at IS NULL').bind(now, id).run();
     const name = staffList.find((s) => s.id === id)?.name || id;

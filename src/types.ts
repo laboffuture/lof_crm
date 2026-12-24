@@ -92,7 +92,8 @@ export type Role =
   | 'Admissions Head'
   | 'Reception'
   | 'Management'
-  | 'System Administrator';
+  | 'System Administrator'
+  | 'Accounts';
 
 export interface User {
   id: string;

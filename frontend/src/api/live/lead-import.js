@@ -408,6 +408,8 @@ function sheetXml(rows, widths, merges) {
           '">' +
           r
             .map(function (v, ci) {
+              if (typeof v === 'number' && isFinite(v))
+                return '<c r="' + L(ci) + (ri + 1) + '"><v>' + v + '</v></c>'; // a number Excel can add up
               return v === '' || v == null
                 ? ''
                 : '<c r="' +

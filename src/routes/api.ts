@@ -3,6 +3,7 @@ import {
   requireAuth,
   need,
   needScope,
+  needPayDocs,
   inList,
   can,
   canReviewUnroutedWebsiteLead,
@@ -57,6 +58,7 @@ import { loadBillingDoc, invoicePdf, receiptPdf, docFileNames } from '../domain/
 import { importLeads, IMPORT_MAX } from '../domain/lead-import';
 import { exportLeads, bulkUpdateLeads, EXPORT_MAX, UPDATE_MAX } from '../domain/lead-bulk-update';
 import type { CommEntry } from '../domain/lead-comm-log';
+import { accountsData } from '../domain/accounts';
 
 export const api = new Hono<AppEnv>();
 api.use('*', requireAuth);
@@ -285,6 +287,20 @@ api.post('/leads/export', async (c) => {
     c.get('user').name,
   );
   return c.json(withComms ? { rows, comms } : { rows });
+});
+// Accounts view (read-only): course payments with their tax, cancelled transactions, refunds and Item Sell invoices
+api.get('/accounts', async (c) => {
+  need(c, 'accounts', 'V');
+  const u = c.get('user'),
+    branch = c.req.query('branch') || '';
+  if (branch && !u.scope.includes(branch)) throw new HttpError(403, 'Outside your branch access');
+  const r = await accountsData(c.get('repo'), u.scope, {
+    from: c.req.query('from'),
+    to: c.req.query('to'),
+    branch: branch || undefined,
+  });
+  c.header('cache-control', 'no-store');
+  return c.json(r);
 });
 api.post('/leads/bulk-update', async (c) => {
   onlySysAdmin(c);
@@ -592,7 +608,7 @@ async function billingDocFor(c: import('hono').Context<AppEnv>, p: any) {
 }
 
 api.get('/payments/:id/receipt', async (c) => {
-  need(c, 'payments', 'V');
+  needPayDocs(c, 'payments');
   const repo = c.get('repo');
   const p = await repo.get<any>('payment', c.req.param('id'));
   if (!p) throw new HttpError(404, 'Payment not found');
@@ -668,7 +684,7 @@ api.post('/payments/:id/cancel', async (c) => {
 
 /** Invoice or receipt PDF for a payment (the same files the parent receives by e-mail). */
 api.get('/payments/:id/:file{(?:invoice|receipt)\\.pdf}', async (c) => {
-  need(c, 'payments', 'V');
+  needPayDocs(c, 'payments');
   const repo = c.get('repo');
   const p = await repo.get<any>('payment', c.req.param('id'));
   if (!p) throw new HttpError(404, 'Payment not found');

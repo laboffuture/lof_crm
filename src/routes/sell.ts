@@ -10,7 +10,7 @@
 //   DELETE /api/v1/sell/items/:id            delete an item and its stock
 //   POST /api/v1/sell/items/:id/stock        add or reduce stock
 import { Hono, type Context } from 'hono';
-import { requireAuth, need, needScope, can, type AppEnv } from '../lib/auth';
+import { requireAuth, need, needScope, needPayDocs, can, type AppEnv } from '../lib/auth';
 import { HttpError } from '../types';
 import { addAudit } from '../domain/core';
 import {
@@ -74,7 +74,7 @@ sell.get('/sales', async (c) => {
 });
 
 async function saleOf(c: Context<AppEnv>) {
-  need(c, 'item_sales', 'V');
+  needPayDocs(c, 'item_sales');
   const s = await c.get('repo').get<any>('sale', String(c.req.param('id') ?? ''));
   if (!s) throw new HttpError(404, 'Invoice not found');
   needScope(c, s.branch);
