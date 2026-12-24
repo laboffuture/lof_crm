@@ -15,14 +15,16 @@ export type AppEnv = {
 export const staffBranches = (s: { branch?: string; extra?: unknown } | null | undefined): string[] =>
   s ? [...new Set([s.branch, ...(Array.isArray(s.extra) ? s.extra : [])].filter((b): b is string => typeof b === 'string' && !!b))] : [];
 
-export const ALL_ROLES: Role[] = ['Counsellor', 'Centre Administrator', 'Admissions Head', 'Reception', 'Management', 'System Administrator'];
+export const ALL_ROLES: Role[] = ['Counsellor', 'Centre Administrator', 'Admissions Head', 'Reception', 'Management', 'System Administrator', 'Accounts'];
 
 export async function loadUser(repo: Repo, staffId: string): Promise<User | null> {
   const s = await repo.get<any>('staff', staffId);
   if (!s || s.status === 'Inactive' || s.access === 'Disabled' || !ALL_ROLES.includes(s.role)) return null;
   let scope: string[];
   const branches = await repo.many<any>('branch');
-  if (s.role === 'Management' || s.role === 'System Administrator') {
+  // The accounts team works for the whole organisation (payments, invoices and taxes of every branch)
+  // "All branches" in Staff & Users: every branch, also ones added later (any role)
+  if (s.allBranches === true || s.role === 'Management' || s.role === 'System Administrator' || s.role === 'Accounts') {
     scope = branches.map((b) => b.id);
   } else if (s.role === 'Counsellor') {
     scope = staffBranches(s); // exactly the branches ticked in Staff & Users
@@ -83,6 +85,12 @@ export function need(c: Context<AppEnv>, resource: string, cap: string) {
   if (!can(c.get('perms'), c.get('user'), resource, cap)) {
     throw new HttpError(403, `${c.get('user').role} cannot ${({ V: 'view', C: 'create', E: 'edit', A: 'approve', D: 'delete' } as any)[cap] || cap} ${resource.replace(/_/g, ' ')}`);
   }
+}
+
+/** Payment invoices / receipts: the payments screens, or the Accounts view. */
+export function needPayDocs(c: Context<AppEnv>, resource: 'payments' | 'item_sales') {
+  const p = c.get('perms'), u = c.get('user');
+  if (!can(p, u, resource, 'V') && !can(p, u, 'accounts', 'V')) need(c, resource, 'V');
 }
 
 export function needScope(c: Context<AppEnv>, branch: string | null | undefined) {

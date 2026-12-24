@@ -7,11 +7,13 @@ const me = () => S.staff.find((s) => s.id === S.user);
 /** Branches ticked in Staff & Users. `branch` is the first, `extra` the rest; a counsellor has the same rights in all. */
 function staffBranches(s) {
   if (!s) return [];
-  return [...new Set([s.branch, ...(Array.isArray(s.extra) ? s.extra : [])].filter(Boolean))];
+  // "All branches": every branch that is not closed, also ones added later
+  const more = s.allBranches && S ? S.branches.filter((b) => !b.archived).map((b) => b.id) : [];
+  return [...new Set([s.branch, ...(Array.isArray(s.extra) ? s.extra : []), ...more].filter(Boolean))];
 }
-const staffBranchNames = (s) => staffBranches(s).map(branchName).join(', ');
+const staffBranchNames = (s) => (s && s.allBranches ? 'All branches' : staffBranches(s).map(branchName).join(', '));
 const roleScope = (u) =>
-  u.role === 'Management' || u.role === 'System Administrator'
+  u.allBranches || u.role === 'Management' || u.role === 'System Administrator' || u.role === 'Accounts'
     ? S.branches.map((b) => b.id)
     : u.role === 'Counsellor'
       ? staffBranches(u)

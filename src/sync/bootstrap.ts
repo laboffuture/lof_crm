@@ -33,26 +33,28 @@ export async function bootstrap(env: Env, repo: Repo, user: User, perms: any) {
   const [branches, programs, fees, discounts, staff] = await Promise.all(['branch', 'program', 'fee', 'discount', 'staff'].map((t) => rows(env, `SELECT data FROM docs WHERE type=? ${oldest}`, [t])));
   const [cfg, permsDoc, scope, fx, hist] = await Promise.all(['cfg', 'perms', 'scope', 'fx', 'hist'].map((k) => repo.setting(k)));
 
-  const leads = await rows(env, `SELECT data FROM docs WHERE type='lead'${T} AND ${leadScope} ${newest}`, sc);
-  const opps = await rows(env, `SELECT data FROM docs WHERE type='opp'${T} AND branch IN (${S}) ${newest}`, sc);
-  const tasks = await rows(env, `SELECT data FROM docs WHERE type='task'${T} AND ref1 IN (${leadIds}) ${oldest}`, sc);
-  const calls = await rows(env, `SELECT data FROM docs WHERE type='call'${T} AND ref1 IN (${leadIds}) ORDER BY at DESC`, sc);
-  const comms = await rows(env, `SELECT data FROM docs WHERE type='comm'${T} AND ref1 IN (${leadIds}) ${oldest}`, sc);
-  const students = await rows(env, `SELECT data FROM docs WHERE type='student'${T} AND id IN (${stuIds}) ${oldest}`, [...sc, ...sc]);
-  const enr = await rows(env, `SELECT data FROM docs WHERE type='enrollment'${T} AND ref1 IN (${stuIds}) ${oldest}`, [...sc, ...sc]);
-  const viewPayments = can(perms, user, 'payments', 'V');
+  // The accounts team works only in the Accounts view (its own API): no leads, students or enrolments in the browser
+  const acct = user.role === 'Accounts';
+  const leads = acct ? [] : await rows(env, `SELECT data FROM docs WHERE type='lead'${T} AND ${leadScope} ${newest}`, sc);
+  const opps = acct ? [] : await rows(env, `SELECT data FROM docs WHERE type='opp'${T} AND branch IN (${S}) ${newest}`, sc);
+  const tasks = acct ? [] : await rows(env, `SELECT data FROM docs WHERE type='task'${T} AND ref1 IN (${leadIds}) ${oldest}`, sc);
+  const calls = acct ? [] : await rows(env, `SELECT data FROM docs WHERE type='call'${T} AND ref1 IN (${leadIds}) ORDER BY at DESC`, sc);
+  const comms = acct ? [] : await rows(env, `SELECT data FROM docs WHERE type='comm'${T} AND ref1 IN (${leadIds}) ${oldest}`, sc);
+  const students = acct ? [] : await rows(env, `SELECT data FROM docs WHERE type='student'${T} AND id IN (${stuIds}) ${oldest}`, [...sc, ...sc]);
+  const enr = acct ? [] : await rows(env, `SELECT data FROM docs WHERE type='enrollment'${T} AND ref1 IN (${stuIds}) ${oldest}`, [...sc, ...sc]);
+  const viewPayments = !acct && can(perms, user, 'payments', 'V');
   const [pay, checkoutPayments, checkoutLms] = await Promise.all([
     viewPayments ? rows(env, `SELECT data FROM docs WHERE type='payment'${T} AND ref2 IN (${stuIds}) ${oldest}`, [...sc, ...sc]) : [],
-    viewPayments || can(perms, user, 'payments', 'C') ? sandboxPaymentRecords(env, sc) : [],
-    can(perms, user, 'enrollments', 'V') ? sandboxLmsRecords(env, sc) : [],
+    !acct && (viewPayments || can(perms, user, 'payments', 'C')) ? sandboxPaymentRecords(env, sc) : [],
+    !acct && can(perms, user, 'enrollments', 'V') ? sandboxLmsRecords(env, sc) : [],
   ]);
-  const ms = await rows(env, `SELECT data FROM docs WHERE type='moodle_sync'${T} AND ref1 IN (${enrIds}) ${oldest}`, [...sc, ...sc]);
+  const ms = acct ? [] : await rows(env, `SELECT data FROM docs WHERE type='moodle_sync'${T} AND ref1 IN (${enrIds}) ${oldest}`, [...sc, ...sc]);
   // Older API-created enrolments can have an outbox entry without the browser's ms pointer.
   // Expose their actual purchase status in the enrolment list without changing stored history.
   const purchaseCalls = new Map(ms.filter((m: any) => m.op !== 'cancel').map((m: any) => [m.enr, m.id]));
   for (const e of enr) if (!e.ms && purchaseCalls.has(e.id)) e.ms = purchaseCalls.get(e.id);
-  const refunds = await rows(env, `SELECT data FROM docs WHERE type='refund'${T} AND ref1 IN (${enrIds}) ${oldest}`, [...sc, ...sc]);
-  const approvals = await rows(env,
+  const refunds = acct ? [] : await rows(env, `SELECT data FROM docs WHERE type='refund'${T} AND ref1 IN (${enrIds}) ${oldest}`, [...sc, ...sc]);
+  const approvals = acct ? [] : await rows(env,
     `SELECT data FROM docs WHERE type='approval'${T} AND (branch IN (${S}) OR owner=? OR json_extract(data,'$.payload.to') IN (${S})) ${newest}`, [...sc, user.id, ...sc]);
   const notifs = await rows(env, `SELECT data FROM docs WHERE type='notification'${T} AND (branch IS NULL OR branch IN (${S})) AND (json_type(data,'$.to') IS NULL OR EXISTS (SELECT 1 FROM json_each(docs.data,'$.to') WHERE value=?)) ORDER BY at DESC LIMIT 300`, [...sc, user.id]);
   const audit = can(perms, user, 'audit_logs', 'V')

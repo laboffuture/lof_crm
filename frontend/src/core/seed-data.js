@@ -304,6 +304,7 @@ function seed() {
     [ROLES[3]]: d,
     [ROLES[4]]: e,
     [ROLES[5]]: f,
+    [ROLES[6]]: '', // Accounts: only the Accounts view
   });
   st.perms = {
     leads: P('VCE', 'VCE', 'VCE', 'V', 'V', 'VCED'),

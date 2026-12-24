@@ -83,7 +83,7 @@ const groupOf = (page) => {
 };
 const visItem = (it) => {
   const r = it[3];
-  if (r === null) return true;
+  if (r === null) return me().role !== 'Accounts'; // the accounts team has only the Accounts view
   if (r === 'reassignment') return can(r, 'V') || can(r, 'C');
   if (r === '*plinks') return !!(window.canSeeLinks && window.canSeeLinks());
   if (r === '*appr') return anyApprove();
