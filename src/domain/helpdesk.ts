@@ -590,7 +590,16 @@ export const HD_FILE_TYPES: Record<string, string> = {
 const INLINE = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf', 'video/mp4'];
 
 /** The requester and everyone who may handle the ticket can add evidence while it is not closed or cancelled. */
-export async function addTicketFile(repo: Repo, v: Viewer, id: string, rawName: string, bytes: ArrayBuffer) {
+/** Steps a piece of evidence can go with (shown in the ticket's activity). */
+export const HD_FILE_STEPS = ['Reassign', 'Assign', 'Put on hold', 'Change category', 'Resolve', 'Close', 'Reopen', 'Comment'];
+export async function addTicketFile(
+  repo: Repo,
+  v: Viewer,
+  id: string,
+  rawName: string,
+  bytes: ArrayBuffer,
+  forStep = '',
+) {
   const { t, version } = await load(repo, v, id);
   const user = v.user;
   if (!(t.by === user.id || canHandle(v, t))) throw new HttpError(403, 'You cannot add files to this ticket');
@@ -629,7 +638,16 @@ export async function addTicketFile(repo: Repo, v: Viewer, id: string, rawName: 
     );
   await repo.db.batch(parts);
   t.files.push(f);
-  t.act.push({ at, by: user.id, name: user.name, type: 'file', text: `Evidence added: ${name}`, file: f.id });
+  const step = HD_FILE_STEPS.includes(forStep) ? forStep : '';
+  t.act.push({
+    at,
+    by: user.id,
+    name: user.name,
+    type: 'file',
+    text: `Evidence added${step ? ' with ' + step.toLowerCase() : ''}: ${name}`,
+    file: f.id,
+    ...(step ? { step } : {}),
+  });
   if (!(await save(repo, t, version))) {
     await repo.db.prepare('DELETE FROM ticket_file_parts WHERE file=?').bind(f.id).run();
     throw new HttpError(409, 'Someone else changed this ticket meanwhile – reload it and try again');

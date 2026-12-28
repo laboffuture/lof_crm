@@ -71,7 +71,13 @@ helpdesk.post('/tickets/:id/files', async (c) => {
   } catch {
     throw new HttpError(400, 'Invalid file name');
   }
-  const f = await hd.addTicketFile(repo, v, c.req.param('id'), name, await c.req.arrayBuffer());
+  let forStep = '';
+  try {
+    forStep = decodeURIComponent(c.req.header('x-file-for') || ''); // the step the evidence goes with, e.g. Reassign
+  } catch {
+    forStep = '';
+  }
+  const f = await hd.addTicketFile(repo, v, c.req.param('id'), name, await c.req.arrayBuffer(), forStep);
   return c.json({ file: f }, 201);
 });
 helpdesk.get('/tickets/:id/files/:file', async (c) => {

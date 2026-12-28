@@ -272,6 +272,49 @@ describe('reassign, category change, evidence and notifications', () => {
     expect((await up(USERS.priya, 'late.png', 'x')).status).toBe(409);
   });
 
+  it('evidence goes with each step: reassign, resolve (asking to close), the requester closing', async () => {
+    const a = await raise(USERS.priya);
+    const hassan = await idOf(USERS.hassan);
+    await act(USERS.hassan, a.id, { do: 'assign', to: hassan });
+    const up = async (email: string, name: string, step: string) =>
+      t.call('POST', `/api/v1/helpdesk/tickets/${a.id}/files`, {
+        token: await t.login(email),
+        raw: 'DATA',
+        headers: {
+          'content-type': 'application/octet-stream',
+          'x-file-name': encodeURIComponent(name),
+          'x-file-for': encodeURIComponent(step),
+        },
+      });
+    expect((await up(USERS.hassan, 'handover.pdf', 'Reassign')).status).toBe(201);
+    await act(USERS.hassan, a.id, { do: 'start' });
+    expect((await up(USERS.hassan, 'fixed.jpg', 'Resolve')).status).toBe(201);
+    await act(USERS.hassan, a.id, { do: 'resolve', root: 'Wear & tear', note: 'Replaced the cable' });
+    // the requester confirms with a photo: sent while the ticket is still Resolved, then closed
+    expect((await up(USERS.priya, 'working.png', 'Close')).status).toBe(201);
+    await act(USERS.priya, a.id, { do: 'close' });
+    expect((await up(USERS.priya, 'unknown step.png', 'Hack')).status).toBe(409); // closed now
+    const tk = (await call(USERS.khalid, 'GET', '/tickets/' + a.id)).body.ticket;
+    const ev = tk.act.filter((e: any) => e.type === 'file');
+    expect(ev.map((e: any) => e.step)).toEqual(['Reassign', 'Resolve', 'Close']);
+    expect(ev[0].text).toBe('Evidence added with reassign: handover.pdf');
+    expect(tk.status).toBe('Closed');
+  });
+
+  it('a step name that is not a ticket step is ignored', async () => {
+    const a = await raise(USERS.priya);
+    const r = await t.call('POST', `/api/v1/helpdesk/tickets/${a.id}/files`, {
+      token: await t.login(USERS.priya),
+      raw: 'DATA',
+      headers: { 'content-type': 'application/octet-stream', 'x-file-name': 'a.png', 'x-file-for': '<script>' },
+    });
+    expect(r.status).toBe(201);
+    const tk = (await call(USERS.priya, 'GET', '/tickets/' + a.id)).body.ticket;
+    const e = tk.act.find((x: any) => x.type === 'file');
+    expect(e.step).toBeUndefined();
+    expect(e.text).toBe('Evidence added: a.png');
+  });
+
   it('stores a large file in parts and gives it back whole', async () => {
     const a = await raise(USERS.priya);
     const big = 'a'.repeat(2_500_000);

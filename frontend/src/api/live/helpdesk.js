@@ -694,13 +694,14 @@ function hdCheckFiles(list) {
 const hdFileUrl = (tid, fid) =>
   API + '/helpdesk/tickets/' + encodeURIComponent(tid) + '/files/' + encodeURIComponent(fid);
 /** One file as the request body; its name in a header. */
-function hdUpload(tid, file) {
+function hdUpload(tid, file, step) {
   return fetch(API + '/helpdesk/tickets/' + encodeURIComponent(tid) + '/files', {
     method: 'POST',
     headers: {
       'content-type': 'application/octet-stream',
       'x-lof-csrf': '1',
       'x-file-name': encodeURIComponent(file.name),
+      ...(step ? { 'x-file-for': encodeURIComponent(step) } : {}),
     },
     credentials: 'same-origin',
     body: file,
@@ -711,11 +712,11 @@ function hdUpload(tid, file) {
   });
 }
 /** Sends the files one after the other; says which did not arrive. */
-async function hdUploadAll(tid, files) {
+async function hdUploadAll(tid, files, step) {
   let sent = 0;
   for (const f of files) {
     try {
-      await hdUpload(tid, f);
+      await hdUpload(tid, f, step);
       sent++;
     } catch (e) {
       toast(f.name + ': ' + e.message, 'err');
@@ -831,7 +832,7 @@ MODALS.hdTicket = () => {
   }
   if ((own || t.mine) && t.status === 'Resolved')
     acts.push(
-      run(own ? 'Confirm fixed and close' : 'Close ticket', 'close', 'primary'),
+      mode(own ? 'Confirm fixed and close' : 'Close ticket', 'close', 'primary'),
       mode('Not fixed, reopen', 'reopen'),
     );
   if (live && (t.mine || (own && t.status === 'New'))) acts.push(mode('Cancel ticket', 'cancel', 'danger'));
@@ -846,6 +847,8 @@ MODALS.hdTicket = () => {
       }),
     reopen: () => F('What is still wrong?', 'text', { id: 'hd_text', t: 'textarea', req: 1 }),
     cancel: () => '<p class="sm">Cancel this ticket? It cannot be opened again.</p>',
+    close: () =>
+      `<p class="sm">${own ? 'Confirm the problem is fixed and close the ticket.' : 'Close this ticket.'} Add evidence if it helps, e.g. a photo of the working equipment.</p>`,
     reassign: () =>
       `<div class="fgrid">${F('Give the ticket to', 'to', {
         id: 'hd_to',
@@ -868,9 +871,17 @@ MODALS.hdTicket = () => {
     hold: 'Put on hold',
     reopen: 'Reopen ticket',
     cancel: 'Yes, cancel it',
-    reassign: 'Reassign',
+    reassign: t.asg ? 'Reassign' : 'Assign',
     recat: 'Change category',
+    close: own ? 'Confirm and close' : 'Close ticket',
   }[c.mode];
+  // Evidence that goes with this step (every step except cancelling)
+  const stepEv = () =>
+    `<div class="f full" style="margin-top:10px"><label>Evidence <span class="muted xs">optional · goes with this step</span></label>${hdPicker('hdEvPick', 'Choose files')}${
+      (c.ev || []).length
+        ? `<div class="hdpicked">${c.ev.map((f, i) => `<span class="chip on">${esc(f.name)} <span class="muted xs">${hdSize(f.size)}</span> <a tabindex="0" data-act="hdEvUnpick" data-i="${i}" aria-label="Remove ${esc(f.name)}">×</a></span>`).join('')}</div>`
+        : ''
+    }</div>`;
   const files = t.files || [],
     addFiles = (own || t.mine) && (live || t.status === 'Resolved');
   const fileOf = (id) => files.find((f) => f.id === id);
@@ -906,17 +917,25 @@ MODALS.hdTicket = () => {
         ...(t.asset ? [['Asset tag', esc(t.asset)]] : []),
       ]) +
       (sub
-        ? `<div class="hdsub">${sub()}<div class="row" style="margin-top:10px">${b(okText, 'hdDo', c.mode === 'cancel' ? 'danger' : 'primary', `data-do="${c.mode}"`)}${mode('Back', '')}</div></div>`
+        ? `<div class="hdsub">${sub()}${c.mode === 'cancel' ? '' : stepEv()}<div class="row" style="margin-top:10px">${b(HD.busy ? 'Saving…' : okText, 'hdDo', c.mode === 'cancel' ? 'danger' : 'primary', `data-do="${c.mode}"${HD.busy ? ' disabled' : ''}`)}${mode('Back', '')}</div></div>`
         : `<div class="row" style="margin-top:12px">${acts.join('')}</div>`) +
       evidence +
-      `<div class="sec">Activity</div><ul class="hdtl">${t.act.map((e) => `<li class="${e.type}"><div><b>${esc(e.name)}</b> <span class="muted xs">${fDT(e.at)}</span>${e.type === 'note' ? ' ' + bdg('Internal', 'warn') : ''}</div><div class="hdtext">${e.type === 'file' && fileOf(e.file) ? 'Evidence added: ' + fileLink(fileOf(e.file), esc(fileOf(e.file).name)) : esc(e.text)}</div></li>`).join('')}</ul>` +
+      `<div class="sec">Activity</div><ul class="hdtl">${t.act.map((e) => `<li class="${e.type}"><div><b>${esc(e.name)}</b> <span class="muted xs">${fDT(e.at)}</span>${e.type === 'note' ? ' ' + bdg('Internal', 'warn') : ''}</div><div class="hdtext">${e.type === 'file' && fileOf(e.file) ? 'Evidence added' + (e.step ? ' with ' + esc(e.step.toLowerCase()) : '') + ': ' + fileLink(fileOf(e.file), esc(fileOf(e.file).name)) : esc(e.text)}</div></li>`).join('')}</ul>` +
       (live || t.status === 'Resolved'
-        ? `<div class="f"><label for="hd_comment">Add a comment</label><textarea id="hd_comment" rows="2" data-input="hdComment" placeholder="Update, question or extra detail">${esc(c.text)}</textarea></div><div class="row" style="margin-top:8px">${run('Post comment', 'comment')}${t.mine ? '<label class="chk"><input type="checkbox" id="hd_internal"> <span>Internal note, hidden from the requester</span></label>' : ''}</div>`
+        ? `<div class="f"><label for="hd_comment">Add a comment</label><textarea id="hd_comment" rows="2" data-input="hdComment" placeholder="Update, question or extra detail">${esc(c.text)}</textarea></div>${c.mode ? '' : stepEv()}<div class="row" style="margin-top:8px">${run(HD.busy ? 'Saving…' : 'Post comment', 'comment')}${t.mine ? '<label class="chk"><input type="checkbox" id="hd_internal"> <span>Internal note, hidden from the requester</span></label>' : ''}</div>`
         : ''),
   };
 };
 INP.hdComment = (el) => {
   HD.cur.text = el.value;
+};
+CHG.hdEvPick = (el) => {
+  HD.cur.ev = [...(HD.cur.ev || []), ...hdCheckFiles([...el.files])].slice(0, 20);
+  render();
+};
+ACT.hdEvUnpick = (d) => {
+  (HD.cur.ev || []).splice(+d.i, 1);
+  render();
 };
 ACT.hdMode = (d) => {
   HD.cur.mode = d.m;
@@ -964,6 +983,7 @@ ACT.hdDo = (d) => {
     resolve: () => ({ do: 'resolve', root: val('hd_root'), note: val('hd_note') }),
     hold: () => ({ do: 'hold', reason: val('hd_reason') }),
     reopen: () => ({ do: 'reopen', text: val('hd_text') }),
+    close: () => ({ do: 'close' }),
     comment: () => ({
       do: 'comment',
       text: val('hd_comment'),
@@ -972,12 +992,33 @@ ACT.hdDo = (d) => {
   }[d.do];
   hdAct(body ? body() : { do: d.do });
 };
+const HD_STEP_NAME = {
+  assign: 'Reassign',
+  hold: 'Put on hold',
+  recat: 'Change category',
+  resolve: 'Resolve',
+  close: 'Close',
+  reopen: 'Reopen',
+  comment: 'Comment',
+};
 function hdAct(body) {
   const st = HD,
     id = st.cur.id;
   if (st.busy) return;
+  if (body.do === 'comment' && !String(body.text || '').trim() && (st.cur.ev || []).length)
+    body.text = 'Evidence attached'; // a comment that is only files
+  const ev = (st.cur.ev || []).slice(),
+    step = HD_STEP_NAME[body.do];
   st.busy = true;
-  req('POST', '/helpdesk/tickets/' + encodeURIComponent(id) + '/action', body)
+  render();
+  // The evidence of the step goes first, while the ticket still accepts files (closing ends that)
+  const upload = ev.length && step ? hdUploadAll(id, ev, step) : Promise.resolve(0);
+  upload
+    .then((sent) => {
+      if (ev.length && sent < ev.length) toast(sent + ' of ' + ev.length + ' files attached', 'err');
+      if (sent && st.cur) st.cur.ev = [];
+      return req('POST', '/helpdesk/tickets/' + encodeURIComponent(id) + '/action', body);
+    })
     .then((r) => {
       st.busy = false;
       if (HD !== st || !S) return;
