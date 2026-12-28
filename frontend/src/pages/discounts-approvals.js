@@ -9,7 +9,7 @@ MODALS.discReq = (m) => {
     size: 'lg',
     form: 'discReq',
     ok: 'Submit for approval',
-    body: `<div class="banner">Custom discounts need <b>${esc((S.cfg.wf.find((w) => w.t === 'Exceptional discount') || {}).ap)}</b> approval and are not applied until approved. Predefined discounts are applied directly on the opportunity.</div><div class="fgrid">${F('Opportunity', 'opp', { opts: opps.map((x) => [x.id, x.student + ' · ' + PNAME(x.prog) + ' · ' + branchName(x.branch)]), v: o ? o.id : '', chg: 'discCalc', req: 1 })}${F(
+    body: `<div class="banner"><span>Custom discounts need <b>${esc((S.cfg.wf.find((w) => w.t === 'Exceptional discount') || {}).ap)}</b> approval and are not applied until approved. Predefined discounts are applied directly on the opportunity.</span></div><div class="fgrid">${F('Opportunity', 'opp', { opts: opps.map((x) => [x.id, x.student + ' · ' + PNAME(x.prog) + ' · ' + branchName(x.branch)]), v: o ? o.id : '', chg: 'discCalc', req: 1 })}${F(
       'Discount type',
       'type',
       {
@@ -60,7 +60,7 @@ MODALS.stuDiscReq = (m) => {
     title: 'Request exceptional discount',
     form: 'stuDiscReq',
     ok: 'Submit for approval',
-    body: `<input type="hidden" name="stu" value="${esc(m.stu)}"><input type="hidden" name="prog" value="${esc(m.prog)}"><input type="hidden" name="pkg" value="${esc(m.pkg)}"><input type="hidden" name="br" value="${esc(m.br)}"><div class="banner">Custom discounts need <b>${esc((S.cfg.wf.find((w) => w.t === 'Exceptional discount') || {}).ap || 'Management')}</b> approval and are not applied until approved. You can enrol the student with it once it is approved.</div>${dl([
+    body: `<input type="hidden" name="stu" value="${esc(m.stu)}"><input type="hidden" name="prog" value="${esc(m.prog)}"><input type="hidden" name="pkg" value="${esc(m.pkg)}"><input type="hidden" name="br" value="${esc(m.br)}"><div class="banner"><span>Custom discounts need <b>${esc((S.cfg.wf.find((w) => w.t === 'Exceptional discount') || {}).ap || 'Management')}</b> approval and are not applied until approved. You can enrol the student with it once it is approved.</span></div>${dl([
       ['Student', esc(s ? s.first + ' ' + s.last + ' (' + s.id + ')' : m.stu)],
       ['Programme', esc(PNAME(m.prog)) + ' · ' + esc(m.pkg)],
       ['Branch', esc(branchName(m.br))],
