@@ -453,7 +453,22 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
           if (!P(res, 'C')) { reject(c, `${user.role} cannot raise ${d.type} requests`); break; }
           const p = d.payload || {};
           let branch = '', summary = '', payload: any = {}, refKind = '', ref = '';
-          if (d.type === 'Exceptional Discount') {
+          if (d.type === 'Exceptional Discount' && !p.opp && p.stu) {
+            // An existing student enrolling in another programme (no opportunity): for this programme, package and branch
+            const stu = await getDoc('students', 'student', p.stu);
+            const br = branches.find((b) => b.id === p.branch && !b.archived); // same branches as enrolment
+            if (!stu || !br || !inScope(br.id)) { reject(c, 'Student or branch not found, or outside your branch access'); break; }
+            if (!(br.programs || []).includes(p.prog)) { reject(c, 'This programme is not offered at this branch'); break; }
+            const fee = feeFor(fees, p.prog, br.id, p.pkg, today);
+            const v = num(p.value);
+            if (!fee || !['%', 'flat'].includes(p.type) || !(v > 0) || (p.type === '%' && v > 100) || (p.type === 'flat' && v > fee.amt)) { reject(c, 'Invalid discount value'); break; }
+            const disc = p.type === '%' ? r2((fee.amt * v) / 100) : v;
+            const name = `${stu.first || ''} ${stu.last || ''}`.trim() || stu.id;
+            payload = { stu: stu.id, name, prog: p.prog, pkg: fee.pkg, branch: br.id, type: p.type, value: v, orig: fee.amt, disc, final: r2(fee.amt - disc), cur: fee.cur };
+            branch = br.id; refKind = 'stu'; ref = stu.id;
+            const pname = (programs.find((x: any) => x.id === p.prog) || { name: p.prog }).name;
+            summary = `${p.type === '%' ? v + '%' : money(v, fee.cur)} exceptional discount on ${pname} – ${name} (existing student)`;
+          } else if (d.type === 'Exceptional Discount') {
             const opp = await getDoc('opps', 'opp', p.opp);
             if (!opp || !inScope(opp.branch) || ['Enrolled', 'Lost'].includes(opp.stage)) { reject(c, 'Opportunity not found, closed or outside your branch access'); break; }
             const fee = feeFor(fees, opp.prog, opp.branch, opp.pkg, today);
@@ -636,8 +651,12 @@ export async function applySync(env: Env, repo: Repo, user: User, perms: any, ch
             if (disc.kind === 'exceptional') {
               const ap = await repo.get<any>('approval', disc.ref);
               const opp = d.opp ? await getDoc('opps', 'opp', d.opp) : null;
-              if (!ap || ap.status !== 'Approved' || ap.type !== 'Exceptional Discount' || ap.payload?.opp !== d.opp || +ap.payload.value !== +disc.value || ap.payload.type !== disc.type || ap.usedBy || usedApprovals.has(ap.id)
-                || !opp || opp.prog !== d.prog || opp.pkg !== d.pkg || +ap.payload.orig !== +fee.amt) { reject(c, 'Exceptional discount is not approved for this opportunity, programme and fee, or was already used'); break; }
+              const forStudent = !!ap && !ap.payload?.opp && !!ap.payload?.stu;
+              const matches = forStudent
+                ? ap.payload.stu === d.stu && ap.payload.prog === d.prog && ap.payload.pkg === d.pkg && ap.payload.branch === d.branch
+                : !!ap && ap.payload?.opp === d.opp && !!opp && opp.prog === d.prog && opp.pkg === d.pkg;
+              if (!ap || ap.status !== 'Approved' || ap.type !== 'Exceptional Discount' || !matches || +ap.payload.value !== +disc.value || ap.payload.type !== disc.type || ap.usedBy || usedApprovals.has(ap.id)
+                || +ap.payload.orig !== +fee.amt) { reject(c, 'Exceptional discount is not approved for this opportunity, programme and fee, or was already used'); break; }
               usedApprovals.add(ap.id);
               disc = { kind: 'exceptional', ref: ap.id, name: 'Exceptional discount', type: ap.payload.type, value: ap.payload.value };
               writes.push({ type: 'approval', doc: { ...ap, usedBy: d.id }, coll: 'approvals' });

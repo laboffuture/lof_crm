@@ -136,7 +136,19 @@ PAGES.wizard = (rt) => {
         x.active &&
         (x.branches === 'All' || (x.branches === 'UAE') === (S.branches.find((b) => b.id === br).country === 'UAE')),
     );
-    const dsel = d.disc || (opp && opp.discount ? (opp.discount.kind === 'predefined' ? opp.discount.ref : 'EXC') : '');
+    // An existing student without an opportunity: an exceptional discount is asked for here and used once approved
+    const stuReq = !opp && w.mode === 'existing' && w.stu && f ? stuDiscRequests(w.stu, prog, f.pkg, br) : [];
+    const stuOk = stuReq.filter((a) => a.status === 'Approved' && !a.usedBy),
+      stuPend = stuReq.find((a) => a.status === 'Pending'),
+      stuRej = stuReq.filter((a) => a.status === 'Rejected').sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
+    const exOpt = (a) => 'AP:' + a.id;
+    const dsel0 = d.disc || (opp && opp.discount ? (opp.discount.kind === 'predefined' ? opp.discount.ref : 'EXC') : '');
+    const dsel =
+      String(dsel0).startsWith('AP:') && !stuOk.some((a) => exOpt(a) === dsel0)
+        ? ''
+        : !dsel0 && stuOk.length
+          ? exOpt(stuOk[0])
+          : dsel0;
     const opts = [['', 'No discount']]
       .concat(
         avail.map((x) => [x.id, 'Predefined: ' + x.name + ' (' + x.value + (x.type === '%' ? '%' : ' flat') + ')']),
@@ -155,16 +167,31 @@ PAGES.wizard = (rt) => {
               ],
             ]
           : [],
+      )
+      .concat(
+        stuOk.map((a) => [
+          exOpt(a),
+          'Approved exceptional discount ' + (a.payload.type === '%' ? a.payload.value + '%' : money(a.payload.value, a.payload.cur)) + ' (' + a.id + ')',
+        ]),
       );
+    const stuAp = String(dsel).startsWith('AP:') ? stuOk.find((a) => exOpt(a) === dsel) : null;
     const disc = !dsel
       ? null
-      : dsel === 'EXC'
+      : stuAp
+        ? { kind: 'exceptional', ref: stuAp.id, name: 'Exceptional discount', type: stuAp.payload.type, value: stuAp.payload.value }
+        : dsel === 'EXC'
         ? opp.discount
         : (() => {
             const x = S.discounts.find((y) => y.id === dsel);
             return { kind: 'predefined', ref: x.id, name: x.name, type: x.type, value: x.value };
           })();
-    body = `<form id="wf2" data-submit="wizStep2"><div class="fgrid">${F('Branch', 'branch', { v: br, opts: bs, chg: 'wizFee' })}${F('Programme', 'prog', { v: prog, opts: progs.map((p) => [p.id, p.name]), chg: 'wizFee' })}${F('Package', 'pkg', { v: f ? f.pkg : '', opts: fees.map((x) => [x.pkg, x.pkg + ' – ' + money(x.amt, x.cur)]), chg: 'wizFee' })}${F('Discount', 'disc', { v: dsel, opts, chg: 'wizFee' })}${F('Payment term', 'term', { v: wizTerm(d), opts: S.cfg.payTerms.filter((t) => t.active).map((t) => [t.id, t.name + ' (' + t.split.join('/') + ')']), chg: 'wizFee' })}</div></form>${opp && opp.discReq ? `<div class="banner" style="margin-top:12px">Exceptional discount ${opp.discReq} is still pending approval and cannot be applied.</div>` : ''}<div style="margin-top:14px">${f ? feeBox(f, disc, w.mode === 'new') : emptyBox('No active fee record', 'Add pricing under Fees & Pricing.')}</div>${f ? `<div class="sec">Payment schedule – ${esc(termName(wizTerm(d)))}</div>` + schedTable(buildSched(termById(wizTerm(d)), calcFee(f, disc, w.mode === 'new').total, TODAY), f.cur) : ''}<p class="muted sm">${w.mode === 'new' ? 'Student ID will be generated on enrolment: <b class="mono">LOF-26-' + String(S.seq.student).padStart(6, '0') + '</b> (permanent, non-editable).' : 'Existing Student ID <b class="mono">' + (stu ? stu.id : '—') + '</b> is reused.'}</p>`;
+    body = `<form id="wf2" data-submit="wizStep2"><div class="fgrid">${F('Branch', 'branch', { v: br, opts: bs, chg: 'wizFee' })}${F('Programme', 'prog', { v: prog, opts: progs.map((p) => [p.id, p.name]), chg: 'wizFee' })}${F('Package', 'pkg', { v: f ? f.pkg : '', opts: fees.map((x) => [x.pkg, x.pkg + ' – ' + money(x.amt, x.cur)]), chg: 'wizFee' })}${F('Discount', 'disc', { v: dsel, opts, chg: 'wizFee' })}${F('Payment term', 'term', { v: wizTerm(d), opts: S.cfg.payTerms.filter((t) => t.active).map((t) => [t.id, t.name + ' (' + t.split.join('/') + ')']), chg: 'wizFee' })}</div></form>${opp && opp.discReq ? `<div class="banner" style="margin-top:12px">Exceptional discount ${opp.discReq} is still pending approval and cannot be applied.</div>` : ''}${
+      !opp && w.mode === 'existing' && w.stu && f
+        ? stuPend
+          ? `<div class="banner" style="margin-top:12px">${ic('clock')}<span>Exceptional discount <b>${esc(stuPend.id)}</b> (${stuPend.payload.type === '%' ? stuPend.payload.value + '%' : money(stuPend.payload.value, stuPend.payload.cur)}) is waiting for ${esc(stuPend.approverRole)} approval. Once it is approved it appears in Discount and you can enrol the student with it.</span></div>`
+          : `<div class="row" style="margin-top:12px">${can('discount_requests', 'C') ? `<button class="btn" type="button" data-act="stuDiscReq">${ic('tag')} Request exceptional discount</button>` : ''}<span class="muted xs">${stuOk.length ? 'Approved discount available in the Discount list.' : can('discount_requests', 'C') ? 'For a custom discount: it needs approval before you enrol.' : 'Exceptional discount: your role (' + esc(me().role) + ') can only view discount requests. A Centre Administrator, Admissions Head or Counsellor can ask for one – or allow it under Settings → Roles & Permissions → Discount requests (C).'}${stuRej ? ' Last request ' + esc(stuRej.id) + ' was rejected' + (stuRej.decision && stuRej.decision.remarks ? ': ' + esc(stuRej.decision.remarks) : '') + '.' : ''}</span></div>`
+        : ''
+    }<div style="margin-top:14px">${f ? feeBox(f, disc, w.mode === 'new') : emptyBox('No active fee record', 'Add pricing under Fees & Pricing.')}</div>${f ? `<div class="sec">Payment schedule – ${esc(termName(wizTerm(d)))}</div>` + schedTable(buildSched(termById(wizTerm(d)), calcFee(f, disc, w.mode === 'new').total, TODAY), f.cur) : ''}<p class="muted sm">${w.mode === 'new' ? 'Student ID will be generated on enrolment: <b class="mono">LOF-26-' + String(S.seq.student).padStart(6, '0') + '</b> (permanent, non-editable).' : 'Existing Student ID <b class="mono">' + (stu ? stu.id : '—') + '</b> is reused.'}</p>`;
     w.calc = { f, disc, prog, br, term: wizTerm(d) };
   }
   if (w.step === 3) {

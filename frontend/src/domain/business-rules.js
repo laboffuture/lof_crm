@@ -559,6 +559,29 @@ function reassignDirect(l) {
   const w = (S.cfg.wf || []).find((x) => String(x.t || '').startsWith('Counsellor reassignment (Counsellor'));
   return can('reassignment', 'C') && !!w && w.req === false && !!l && l.cslr === me().id;
 }
+/** The person and programme of an exceptional discount request (an opportunity, or an existing student). */
+function discFor(a) {
+  const p = a.payload || {};
+  if (p.opp) {
+    const o = oppById(p.opp);
+    return { name: o ? o.student : p.opp, prog: o ? o.prog : '', ref: p.opp, go: o ? OGO(o) : '' };
+  }
+  const s = p.stu && stuById(p.stu);
+  return { name: s ? s.first + ' ' + s.last : p.name || p.stu, prog: p.prog, ref: p.stu + ' (existing student)', go: s ? sgo(s.id) : '' };
+}
+/** Exceptional discounts asked for an existing student's next enrolment in this programme, package and branch. */
+function stuDiscRequests(stu, prog, pkg, br) {
+  return S.approvals.filter(
+    (a) =>
+      a.type === 'Exceptional Discount' &&
+      a.payload &&
+      !a.payload.opp &&
+      a.payload.stu === stu &&
+      a.payload.prog === prog &&
+      a.payload.pkg === pkg &&
+      a.payload.branch === br,
+  );
+}
 function newApproval(type, payload, summary, reason, branch, refKind, ref) {
   const a = {
     id: 'AP-26-' + String(S.seq.ap++).padStart(4, '0'),
