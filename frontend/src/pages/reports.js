@@ -489,10 +489,10 @@ const REP = {
     rows: S.approvals
       .filter((a) => a.type === 'Exceptional Discount' && inScope(a.branch))
       .map((a) => {
-        const o = oppById(a.payload.opp);
+        const o = discFor(a);
         return [
           a.id,
-          o.student,
+          o.name,
           branchName(a.branch),
           PNAME(o.prog),
           a.payload.type === '%' ? a.payload.value + '%' : money(a.payload.value, a.payload.cur),

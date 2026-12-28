@@ -46,6 +46,54 @@ function discPrev(form) {
 }
 CHG.discCalc = (el) => discPrev(el.form);
 INP.discCalc = (el) => discPrev(el.form);
+/* Exceptional discount for an existing student's next enrolment (from the enrolment form) */
+ACT.stuDiscReq = () => {
+  const w = S.wiz,
+    c = w && w.calc;
+  if (!w || !w.stu || !c || !c.f) return toast('Choose the student, programme and package first', 'warn');
+  openModal('stuDiscReq', { stu: w.stu, prog: c.prog, pkg: c.f.pkg, br: c.br });
+};
+MODALS.stuDiscReq = (m) => {
+  const s = stuById(m.stu),
+    fee = feeFor(S, m.prog, m.br, m.pkg);
+  return {
+    title: 'Request exceptional discount',
+    form: 'stuDiscReq',
+    ok: 'Submit for approval',
+    body: `<input type="hidden" name="stu" value="${esc(m.stu)}"><input type="hidden" name="prog" value="${esc(m.prog)}"><input type="hidden" name="pkg" value="${esc(m.pkg)}"><input type="hidden" name="br" value="${esc(m.br)}"><div class="banner">Custom discounts need <b>${esc((S.cfg.wf.find((w) => w.t === 'Exceptional discount') || {}).ap || 'Management')}</b> approval and are not applied until approved. You can enrol the student with it once it is approved.</div>${dl([
+      ['Student', esc(s ? s.first + ' ' + s.last + ' (' + s.id + ')' : m.stu)],
+      ['Programme', esc(PNAME(m.prog)) + ' · ' + esc(m.pkg)],
+      ['Branch', esc(branchName(m.br))],
+      ['Fee', fee ? money(fee.amt, fee.cur) : '—'],
+    ])}<div class="fgrid" style="margin-top:12px">${F('Discount type', 'type', { opts: [['%', 'Percentage'], ['flat', 'Flat amount']], v: '%' })}${F('Discount value', 'value', { t: 'number', min: 0, step: '0.01', req: 1 })}${F('Reason', 'reason', { opts: ['Financial hardship', 'Sibling / family enrolment', 'Upgrade to a bigger programme', 'Referral', 'Goodwill', 'Other'], blank: 'Select reason', req: 1 })}${F('Supporting remarks', 'rem', { t: 'textarea', full: 1, req: 1 })}</div>`,
+  };
+};
+SUB.stuDiscReq = (d, f) => {
+  if (!need(f, d, ['value', 'reason', 'rem'])) return;
+  const fee = feeFor(S, d.prog, d.br, d.pkg),
+    s = stuById(d.stu),
+    v = +d.value;
+  if (!fee) return setErr(f, 'value', 'No active fee for this programme and package');
+  if (!(v > 0)) return setErr(f, 'value', 'Enter a value greater than zero');
+  if (d.type === '%' && v > 100) return setErr(f, 'value', 'Percentage cannot exceed 100');
+  if (d.type === 'flat' && v > fee.amt) return setErr(f, 'value', 'Discount cannot exceed the fee (' + money(fee.amt, fee.cur) + ')');
+  if (stuDiscRequests(d.stu, d.prog, d.pkg, d.br).some((a) => a.status === 'Pending'))
+    return setErr(f, 'value', 'A request is already waiting for approval');
+  const disc = d.type === '%' ? r2((fee.amt * v) / 100) : v,
+    name = s ? s.first + ' ' + s.last : d.stu;
+  const a = newApproval(
+    'Exceptional Discount',
+    { stu: d.stu, name, prog: d.prog, pkg: d.pkg, branch: d.br, type: d.type, value: v, orig: fee.amt, disc, final: r2(fee.amt - disc), cur: fee.cur },
+    (d.type === '%' ? v + '%' : money(v, fee.cur)) + ' exceptional discount on ' + PNAME(d.prog) + ' – ' + name + ' (existing student)',
+    d.reason + ' – ' + d.rem,
+    d.br,
+    'stu',
+    d.stu,
+  );
+  notify('disc', 'warn', 'Discount approval required: ' + a.summary, { page: 'approvals' }, ['Management', 'System Administrator'], d.br);
+  closeModal();
+  toast('Request ' + a.id + ' sent to ' + a.approverRole + '. Enrol the student once it is approved.', 'ok');
+};
 SUB.discReq = (d, f) => {
   if (!need(f, d, ['opp', 'value', 'reason', 'rem'])) return;
   const o = oppById(d.opp),
@@ -117,13 +165,13 @@ PAGES.discountReq = () => {
           {
             h: 'Student / prospect',
             f: (a) => {
-              const o = oppById(a.payload.opp);
-              return `<a ${OGO(o)}>${esc(o.student)}</a>`;
+              const x = discFor(a);
+              return x.go ? `<a ${x.go}>${esc(x.name)}</a>` : esc(x.name);
             },
           },
-          { h: 'Opportunity', f: (a) => a.payload.opp },
+          { h: 'Opportunity', f: (a) => esc(a.payload.opp || 'Existing student') },
           { h: 'Branch', f: (a) => esc(branchName(a.branch)) },
-          { h: 'Programme', f: (a) => esc(PNAME(oppById(a.payload.opp).prog)) },
+          { h: 'Programme', f: (a) => esc(PNAME(discFor(a).prog)) },
           { h: 'Original fee', f: (a) => money(a.payload.orig, a.payload.cur), r: 1 },
           {
             h: 'Discount',
@@ -175,10 +223,10 @@ PAGES.discountQueue = () => {
             'dq',
             [
               { h: 'Request', f: (a) => a.id },
-              { h: 'Student', f: (a) => esc(oppById(a.payload.opp).student) },
+              { h: 'Student', f: (a) => esc(discFor(a).name) + (a.payload.opp ? '' : '<div class="muted xs">Existing student</div>') },
               {
                 h: 'Branch · programme',
-                f: (a) => esc(branchName(a.branch)) + ' · ' + esc(PNAME(oppById(a.payload.opp).prog)),
+                f: (a) => esc(branchName(a.branch)) + ' · ' + esc(PNAME(discFor(a).prog)),
               },
               { h: 'Request', f: (a) => apInfo(a) },
               { h: 'Reason', f: (a) => esc(a.reason) },
@@ -194,7 +242,7 @@ PAGES.discountQueue = () => {
               all: 1,
               fx: [
                 { h: 'Branch', f: (a) => esc(branchName(a.branch)) },
-                { h: 'Programme', f: (a) => esc(PNAME(oppById(a.payload.opp).prog)) },
+                { h: 'Programme', f: (a) => esc(PNAME(discFor(a).prog)) },
               ],
             },
           )
@@ -224,7 +272,7 @@ MODALS.apDetail = (m) => {
     ['Status', stB(a.status)],
   ];
   if (a.type === 'Exceptional Discount') {
-    const o = oppById(a.payload.opp);
+    const x = discFor(a);
     info.push(
       ['Original fee', money(a.payload.orig, a.payload.cur)],
       [
@@ -234,7 +282,18 @@ MODALS.apDetail = (m) => {
           : money(a.payload.value, a.payload.cur),
       ],
       ['Final payable', money(a.payload.final, a.payload.cur)],
-      ['Opportunity', `<a ${OGO(o)} data-close="1">${o.id}</a>`],
+      a.payload.opp
+        ? ['Opportunity', x.go ? `<a ${x.go} data-close="1">${esc(a.payload.opp)}</a>` : esc(a.payload.opp)]
+        : [
+            'For',
+            (x.go ? `<a ${x.go} data-close="1">${esc(x.name)}</a>` : esc(x.name)) +
+              ' · existing student · ' +
+              esc(PNAME(a.payload.prog)) +
+              ' · ' +
+              esc(a.payload.pkg) +
+              ' · ' +
+              esc(branchName(a.payload.branch)),
+          ],
     );
   } else {
     const l = leadById(a.payload.lead);
