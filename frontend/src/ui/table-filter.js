@@ -4,7 +4,8 @@
      dh: '…'   name of the date inside the cell, when the header names something else
      multi: 1  the cell holds several values separated by commas
    Options of a list:  flt: 0 no filters · q: 0 no search (the page has one) · nd: 1 no date range ·
-     fx: [columns] to filter by that are not shown. */
+     fx: [columns] to filter by that are not shown ·
+     qg: 'name'  lists on one screen share one search box (shown with the first of them that has filters). */
 const TF_MIN = 5; // shorter lists need no filters
 const TF_PICKS = 5;
 const TF_HEAD = [
@@ -57,6 +58,23 @@ function tfState(id) {
   if (!T.flt || T.flt.at !== at) T.flt = { at, q: '', from: '', to: '', dc: '', pick: {} };
   return T.flt;
 }
+/** Shared search of the lists of one screen (qg): its text and the lists that use it. */
+function tfGroup(g) {
+  const k = 'qg:' + g,
+    at = S.route.id || '';
+  const G = S.tbl[k] && S.tbl[k].at === at ? S.tbl[k] : (S.tbl[k] = { at, q: '', ids: [] });
+  return G;
+}
+let TF_QG_DRAWN = null; // groups whose search box is already on the screen being drawn
+const tfQgDrawn = (g) => {
+  if (!TF_QG_DRAWN) {
+    TF_QG_DRAWN = {};
+    queueMicrotask(() => (TF_QG_DRAWN = null)); // one screen is drawn in one go
+  }
+  const was = !!TF_QG_DRAWN[g];
+  TF_QG_DRAWN[g] = 1;
+  return was;
+};
 const tfOn = (F) => !!(F.q.trim() || F.from || F.to || Object.values(F.pick).some(Boolean));
 const tfDateName = (c) => c.dh || tfHead(c);
 function tfApply(F, def, rows) {
@@ -89,7 +107,12 @@ const tableShown = (id, rows) => (TF_COLS[id] && S.tbl[id]?.flt ? tfApply(tfStat
 function listFilter(id, cols, rows, o) {
   o = o || {};
   if (o.flt === 0) return { bar: '', rows };
-  const F = tfState(id);
+  const F = tfState(id),
+    G = o.qg && o.q !== 0 ? tfGroup(o.qg) : null;
+  if (G) {
+    F.q = G.q;
+    if (!G.ids.includes(id)) G.ids.push(id);
+  }
   if (rows.length < TF_MIN && !tfOn(F)) return { bar: '', rows };
   const all = cols.concat(o.fx || []).filter((c) => tfHead(c)),
     sample = rows.slice(0, 25),
@@ -119,9 +142,11 @@ function listFilter(id, cols, rows, o) {
   const day = (k, label) =>
     `<label class="row sm muted">${label} <input type="date" id="tf_${esc(id)}_${k}" value="${F[k]}" data-change="tf" data-t="${esc(id)}" data-k="${k}"></label>`;
   const search =
-    o.q === 0
+    o.q === 0 || (G && tfQgDrawn(o.qg))
       ? ''
-      : `<input type="search" id="tf_${esc(id)}_q" data-input="tfQ" data-t="${esc(id)}" placeholder="Search this list" value="${esc(F.q)}" aria-label="Search this list">`;
+      : G
+        ? `<input type="search" id="tf_qg_${esc(o.qg)}" data-input="tfQG" data-g="${esc(o.qg)}" placeholder="Search these lists" value="${esc(G.q)}" aria-label="Search the lists on this screen">`
+        : `<input type="search" id="tf_${esc(id)}_q" data-input="tfQ" data-t="${esc(id)}" placeholder="Search this list" value="${esc(F.q)}" aria-label="Search this list">`;
   const when = dates.length
     ? `<span class="row tf-when">${names.length > 1 ? sel('dc', dc, '', names) : `<span class="sm muted">${esc(dc)}</span>`}${day('from', 'From')}${day('to', 'To')}</span>`
     : '';
@@ -144,12 +169,24 @@ CHG.tf = (el) => {
   tfFirstPage(t);
   render();
 };
+INP.tfQG = (el) => {
+  const G = tfGroup(el.dataset.g);
+  G.q = el.value;
+  G.ids.forEach(tfFirstPage);
+  render();
+};
 INP.tfQ = (el) => {
   tfState(el.dataset.t).q = el.value;
   tfFirstPage(el.dataset.t);
   render();
 };
 ACT.tfClear = (d) => {
+  // a list sharing the screen's search clears that search too
+  Object.keys(S.tbl)
+    .filter((k) => k.startsWith('qg:') && (S.tbl[k].ids || []).includes(d.t))
+    .forEach((k) => {
+      S.tbl[k].q = '';
+    });
   delete S.tbl[d.t].flt;
   tfFirstPage(d.t);
   render();

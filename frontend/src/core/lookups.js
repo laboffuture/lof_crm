@@ -13,7 +13,7 @@ function staffBranches(s) {
 }
 const staffBranchNames = (s) => (s && s.allBranches ? 'All branches' : staffBranches(s).map(branchName).join(', '));
 const roleScope = (u) =>
-  u.allBranches || u.role === 'Management' || u.role === 'System Administrator' || u.role === 'Accounts'
+  u.allBranches || ['Management', 'System Administrator', 'Accounts', 'B2B Sales Head'].includes(u.role)
     ? S.branches.map((b) => b.id)
     : u.role === 'Counsellor'
       ? staffBranches(u)
@@ -23,7 +23,11 @@ let inScope = (b) => myScope().includes(b);
 /** Rights that always apply on top of Roles & Permissions (same list as the server). */
 const FIXED_PERMS = { reassignment: { 'System Administrator': 'VCE' } };
 const fixedPerm = (res, role, cap) => ((FIXED_PERMS[res] || {})[role] || '').includes(cap);
-const can = (res, cap) => ((S.perms[res] || {})[me().role] || '').includes(cap) || fixedPerm(res, me().role, cap);
+/** B2B is only for Management, the System Administrator and the B2B team (same rule as the server). */
+const B2B_ROLES = ['Management', 'System Administrator', 'B2B Sales Head', 'B2B Sales Executive'];
+const b2bLocked = (res, role) => String(res).startsWith('b2b') && !B2B_ROLES.includes(role);
+const can = (res, cap) =>
+  !b2bLocked(res, me().role) && (((S.perms[res] || {})[me().role] || '').includes(cap) || fixedPerm(res, me().role, cap));
 
 function lmsCallById(id) {
   return S.ms.find((call) => call.id === id) || S.checkoutLms?.find(({ call }) => call.id === id)?.call;

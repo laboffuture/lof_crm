@@ -34,7 +34,8 @@ export async function bootstrap(env: Env, repo: Repo, user: User, perms: any) {
   const [cfg, permsDoc, scope, fx, hist] = await Promise.all(['cfg', 'perms', 'scope', 'fx', 'hist'].map((k) => repo.setting(k)));
 
   // The accounts team works only in the Accounts view (its own API): no leads, students or enrolments in the browser
-  const acct = user.role === 'Accounts';
+  // The B2B sales team works only in the B2B screens (their own API) – no families' data either
+  const acct = ['Accounts', 'B2B Sales Head', 'B2B Sales Executive'].includes(user.role);
   const leads = acct ? [] : await rows(env, `SELECT data FROM docs WHERE type='lead'${T} AND ${leadScope} ${newest}`, sc);
   const opps = acct ? [] : await rows(env, `SELECT data FROM docs WHERE type='opp'${T} AND branch IN (${S}) ${newest}`, sc);
   const tasks = acct ? [] : await rows(env, `SELECT data FROM docs WHERE type='task'${T} AND ref1 IN (${leadIds}) ${oldest}`, sc);

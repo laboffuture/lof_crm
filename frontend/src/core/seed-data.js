@@ -305,6 +305,8 @@ function seed() {
     [ROLES[4]]: e,
     [ROLES[5]]: f,
     [ROLES[6]]: '', // Accounts: only the Accounts view
+    [ROLES[7]]: '', // B2B Sales Head: only the B2B screens
+    [ROLES[8]]: '', // B2B Sales Executive
   });
   st.perms = {
     leads: P('VCE', 'VCE', 'VCE', 'V', 'V', 'VCED'),

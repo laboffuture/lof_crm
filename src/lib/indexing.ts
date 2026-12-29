@@ -69,6 +69,11 @@ export function indexFor(type: string, d: any, branchOf?: (type: string, id: str
     case 'audit': c.ref1 = d.ref || null; c.at = d.at; break;
     case 'item': c.status = d.active ? 'Active' : 'Inactive'; c.ref1 = d.sku; break;
     case 'sale': c.branch = d.branch; c.status = d.status; c.owner = d.by; c.ref1 = d.cust?.stu || null; c.ref2 = d.key; c.at = d.at; break;
+    case 'b2b_acc': c.status = d.tier; c.owner = d.owner; c.ref1 = String(d.name || '').toLowerCase(); c.ref2 = d.country; c.at = d.at; break;
+    case 'b2b_opp': c.status = d.stage; c.owner = d.owner; c.ref1 = d.acc; c.at = d.last; break;
+    case 'b2b_quote': c.status = d.status; c.owner = d.by; c.ref1 = d.opp; c.ref2 = d.acc; c.at = d.date; break;
+    case 'b2b_act': c.status = d.type; c.owner = d.by; c.ref1 = d.acc; c.at = d.at; break;
+    case 'b2b_plan': c.status = d.status; c.owner = d.by; c.ref1 = d.acc; c.at = d.date; break;
   }
   return c;
 }

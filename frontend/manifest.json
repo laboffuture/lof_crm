@@ -82,6 +82,7 @@
     "api/live/call-dashboard.js",
     "api/live/item-sell.js",
     "api/live/accounts.js",
+    "api/live/b2b.js",
     "api/start.js"
   ]
 }
