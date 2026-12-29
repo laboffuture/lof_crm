@@ -26,10 +26,12 @@ function table(id, cols, rows, o) {
         `<th class="${c.s ? 's' : ''}${c.r ? ' r' : ''}"${c.s ? ` data-act="tsort" data-t="${id}" data-c="${i}"` : ''}>${c.h}${T.sort === i ? (T.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`,
     )
     .join('');
+  // a cell also gets the row's position in the list as shown (1, 2, … across pages), for serial-number columns
+  const at = o.all ? 0 : (T.page - 1) * ps;
   const body = sl
     .map(
-      (r) =>
-        `<tr${o.row ? ` class="cl" ${o.row(r)}` : ''}>${cols.map((c) => `<td class="${c.r ? 'r num' : ''} ${c.cls || ''}">${c.f(r)}</td>`).join('')}</tr>`,
+      (r, k) =>
+        `<tr${o.row ? ` class="cl" ${o.row(r)}` : ''}>${cols.map((c) => `<td class="${c.r ? 'r num' : ''} ${c.cls || ''}">${c.f(r, at + k + 1)}</td>`).join('')}</tr>`,
     )
     .join('');
   const none = rows.length

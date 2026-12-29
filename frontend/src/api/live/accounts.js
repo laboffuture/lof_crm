@@ -71,6 +71,39 @@ function accLoad(force) {
     });
 }
 
+// ---- collections due: instalments to be paid, due up to a day (today … end of next month) --------------
+function accDueEnd(k) {
+  const t = new Date(),
+    y = t.getFullYear(),
+    m = t.getMonth();
+  if (k === 'week') return accDay(new Date(y, m, t.getDate() + ((7 - t.getDay()) % 7))); // to Sunday
+  if (k === 'month') return accDay(new Date(y, m + 1, 0));
+  if (k === 'next') return accDay(new Date(y, m + 2, 0)); // the furthest: end of next month
+  return accDay(t);
+}
+ACC.due = ACC.due || { preset: 'today', to: accDueEnd('today'), data: null, key: '', loading: false, err: '' };
+function accDueLoad(force) {
+  const D = ACC.due,
+    key = JSON.stringify([ACC.f.branch, D.to]);
+  if (D.loading || (!force && D.key === key && (D.data || D.err))) return;
+  D.loading = true;
+  D.err = '';
+  D.key = key;
+  const q = 'to=' + encodeURIComponent(D.to) + (ACC.f.branch ? '&branch=' + encodeURIComponent(ACC.f.branch) : '');
+  req('GET', '/accounts/dues?' + q)
+    .then((r) => {
+      D.data = r;
+    })
+    .catch((e) => {
+      D.err = e.message;
+    })
+    .then(() => {
+      D.loading = false;
+      if (S.route.page === 'accounts') render();
+    });
+}
+const accDueSt = (s) => (/^Overdue/.test(s) ? 'crit' : /^Due/.test(s) ? 'warn' : 'info');
+
 // ---- sums --------------------------------------------------------------------------------------------
 const accLive = (p) => p.status !== 'Cancelled';
 /** { INR: n, AED: n } of a list. */
@@ -175,6 +208,7 @@ function accRateRows(d) {
 // ---- the page -------------------------------------------------------------------------------------------
 PAGES.accounts = function () {
   accLoad(false);
+  accDueLoad(false);
   const f = ACC.f,
     d = ACC.data;
   const brs = (d && d.branches) || (S.branches || []).filter((b) => inScope(b.id));
@@ -186,14 +220,18 @@ PAGES.accounts = function () {
   ];
   const bar = `<div class="tb" style="flex-wrap:wrap;gap:8px;margin-bottom:12px"><select data-change="accBranch" aria-label="Branch"><option value="">All branches</option>${brs
     .map((b) => `<option value="${esc(b.id)}"${f.branch === b.id ? ' selected' : ''}>${esc(b.name)}</option>`)
-    .join('')}</select>${presets
-    .map(
-      (p) =>
-        `<button class="btn sm${f.preset === p[0] ? ' primary' : ''}" data-act="accPreset" data-k="${p[0]}">${p[1]}</button>`,
-    )
-    .join(
-      '',
-    )}<label class="row sm muted">From <input type="date" value="${esc(f.from)}" data-change="accDay" data-k="from" max="${accDay(new Date())}"></label><label class="row sm muted">To <input type="date" value="${esc(f.to)}" data-change="accDay" data-k="to" max="${accDay(new Date())}"></label><button class="btn sm" data-act="accReload" title="Load again">${ic('refresh')} Refresh</button></div>`;
+    .join('')}</select>${
+    // the payment period does not apply to collections due (that list has its own "due up to")
+    ACC.tab === 'due'
+      ? ''
+      : presets
+          .map(
+            (p) =>
+              `<button class="btn sm${f.preset === p[0] ? ' primary' : ''}" data-act="accPreset" data-k="${p[0]}">${p[1]}</button>`,
+          )
+          .join('') +
+        `<label class="row sm muted">From <input type="date" value="${esc(f.from)}" data-change="accDay" data-k="from" max="${accDay(new Date())}"></label><label class="row sm muted">To <input type="date" value="${esc(f.to)}" data-change="accDay" data-k="to" max="${accDay(new Date())}"></label>`
+  }<button class="btn sm" data-act="accReload" title="Load again">${ic('refresh')} Refresh</button></div>`;
   const head = ph(
     'Accounts',
     'Course payments, cancelled transactions, refunds, Item Sell invoices and taxes – read-only, with the invoices and receipts.',
@@ -209,7 +247,20 @@ PAGES.accounts = function () {
       taxAll[x.cur] = r2((taxAll[x.cur] || 0) + (+x.cgst || 0) + (+x.sgst || 0) + (+x.vat || 0));
     }),
   );
-  const kpis = `<div class="kpis" style="margin-bottom:12px">${kpi(
+  // What should come in today: instalments due today plus the overdue ones (whatever period is chosen above)
+  const dd = ACC.due.data,
+    now = dd ? dd.rows.filter((r) => r.dueNow) : [],
+    late = now.filter((r) => r.overdue).length;
+  const dueKpi = kpi(
+    'To be collected today',
+    dd ? accMoneys(accByCur(now, 'toPay')) : ACC.due.err ? '—' : '…',
+    dd
+      ? now.length - late + ' due today · ' + late + ' overdue – see the list up to next month'
+      : ACC.due.err || 'Instalments due',
+    'data-act="accTab" data-k="due"',
+    late ? 'crit' : now.length ? 'warn' : '',
+  );
+  const kpis = `<div class="kpis" style="margin-bottom:12px">${dueKpi}${kpi(
     'Course payments',
     accMoneys(accByCur(live, 'amount')),
     live.length + ' receipt' + (live.length === 1 ? '' : 's'),
@@ -228,6 +279,7 @@ PAGES.accounts = function () {
   )}${kpi('Tax collected', accMoneys(taxAll), 'CGST + SGST + VAT, cancelled left out', 'data-act="accTab" data-k="tax"')}</div>`;
   const tabs = tabsBar(
     [
+      ['due', 'Collections due' + (dd ? ' (' + dd.rows.length + ')' : '')],
       ['pay', 'Course payments (' + d.payments.length + ')'],
       ['can', 'Cancelled & refunds (' + (d.cancelled.length + d.refunds.length) + ')'],
       ['item', 'Item Sell (' + d.sales.length + ')'],
@@ -237,7 +289,8 @@ PAGES.accounts = function () {
     'accTab',
   );
   let body = '';
-  if (ACC.tab === 'pay') body = card('', accPayTable(d.payments), { np: 1 });
+  if (ACC.tab === 'due') body = accDueBody();
+  else if (ACC.tab === 'pay') body = card('', accPayTable(d.payments), { np: 1 });
   else if (ACC.tab === 'can')
     body =
       card('Cancelled transactions', accCancelTable(d.cancelled), { np: 1 }) +
@@ -260,6 +313,76 @@ PAGES.accounts = function () {
   );
 };
 
+function accDueBody() {
+  const D = ACC.due,
+    dd = D.data,
+    today = accDueEnd('today'),
+    limit = (dd && dd.limit) || accDueEnd('next');
+  const presets = [
+    ['today', 'Today'],
+    ['week', 'This week'],
+    ['month', 'This month'],
+    ['next', 'Up to end of next month'],
+  ];
+  const bar = `<div class="tb" style="flex-wrap:wrap;gap:8px;margin-bottom:12px"><span class="sm muted">Instalments due</span>${presets
+    .map(
+      (p) =>
+        `<button class="btn sm${D.preset === p[0] ? ' primary' : ''}" data-act="accDuePreset" data-k="${p[0]}">${p[1]}</button>`,
+    )
+    .join(
+      '',
+    )}<label class="row sm muted">Due up to <input type="date" value="${esc(D.to)}" min="${today}" max="${esc(limit)}" data-change="accDueTo"></label>${dd ? `<button class="btn sm" data-act="accDueExport">${ic('download')} Export to Excel</button>` : ''}</div>`;
+  if (D.err) return bar + card('', emptyBox('Could not load the instalments due', D.err));
+  if (!dd) return bar + card('', emptyBox('Loading…', 'Working out the instalments to be collected'));
+  const tbl = accDueTable(dd.rows);
+  const shown = tableShown('accDue', dd.rows),
+    late = shown.filter((r) => r.overdue);
+  const sum =
+    `<div class="banner"><span>To be collected up to <b>${esc(fD(dd.to + 'T12:00:00+04:00'))}</b>: <b>${accMoneys(accByCur(shown, 'toPay')).replace(/<br>/g, ' + ')}</b> · ${shown.length} instalment${shown.length === 1 ? '' : 's'}` +
+    (late.length
+      ? ` · of which overdue: <b>${accMoneys(accByCur(late, 'toPay')).replace(/<br>/g, ' + ')}</b> (${late.length})`
+      : '') +
+    (D.loading ? ' · updating…' : '') +
+    `</span></div>`;
+  return bar + sum + card('', tbl, { np: 1 });
+}
+function accDueTable(rows) {
+  const day = (v) => (v ? esc(fD(v + 'T12:00:00+04:00')) : '<span class="faint">—</span>');
+  return table(
+    'accDue',
+    [
+      { h: 'S.No', f: (_r, n) => n },
+      {
+        h: 'Child name',
+        f: (r) =>
+          `<b>${esc(r.student)}</b>` +
+          (r.parent || r.mobile
+            ? `<div class="muted xs">${esc(r.parent)}${r.mobile ? ' · ' + esc(r.mobile) : ''}</div>`
+            : ''),
+        s: (r) => r.student,
+      },
+      { h: 'Programme', f: (r) => esc(r.programme), s: (r) => r.programme },
+      { h: 'Branch', f: (r) => esc(r.branchName), s: (r) => r.branchName },
+      { h: 'Amount to be paid', r: 1, f: (r) => `<b>${money(r.toPay, r.cur)}</b>`, s: (r) => r.toPay },
+      { h: 'Instalment', f: (r) => esc(r.n + ' of ' + r.of), s: (r) => r.n },
+      { h: 'Due date', f: (r) => day(r.due), s: (r) => r.due },
+      {
+        h: 'Next instalment date',
+        f: (r) => (r.next ? day(r.next) : '<span class="faint">Last instalment</span>'),
+        s: (r) => r.next || '9',
+      },
+      { h: 'Total fee', r: 1, f: (r) => money(r.totalFee, r.cur), s: (r) => r.totalFee },
+      { h: 'Total paid till date', r: 1, f: (r) => money(r.paid, r.cur), s: (r) => r.paid },
+      { h: 'Status', f: (r) => bdg(r.status, accDueSt(r.status)), s: (r) => r.status },
+    ],
+    rows,
+    {
+      ps: 25,
+      et: 'Nothing to collect',
+      ed: 'No instalment is due in this period' + (ACC.f.branch ? ' for this branch' : '') + '.',
+    },
+  );
+}
 function accPayTable(rows) {
   return table(
     'accPay',
@@ -407,7 +530,61 @@ Object.assign(ACT, {
   },
   accReload() {
     accLoad(true);
+    accDueLoad(true);
     render();
+  },
+  accDuePreset(d) {
+    Object.assign(ACC.due, { preset: d.k, to: accDueEnd(d.k) });
+    render();
+  },
+  accDueExport() {
+    const dd = ACC.due.data;
+    if (!dd) return;
+    const rows = tableShown('accDue', dd.rows); // what the list shows, with its filters
+    const cols = [
+      ['S.No', (_r, i) => i + 1, 6],
+      ['Child name', (r) => r.student, 24],
+      ['Student ID', (r) => r.studentId, 14],
+      ['Parent', (r) => r.parent, 22],
+      ['Mobile', (r) => r.mobile, 16],
+      ['Programme', (r) => r.programme, 24],
+      ['Branch', (r) => r.branchName, 16],
+      ['Enrolment', (r) => r.enrolment, 14],
+      ['Currency', (r) => r.cur, 9],
+      ['Amount to be paid', (r) => r.toPay, 16],
+      ['Instalment', (r) => r.n + ' of ' + r.of, 11],
+      ['Instalment amount', (r) => r.amount, 16],
+      ['Due date', (r) => r.due, 12],
+      ['Next instalment date', (r) => r.next || 'Last instalment', 18],
+      ['Total fee', (r) => r.totalFee, 12],
+      ['Total paid till date', (r) => r.paid, 16],
+      ['Status', (r) => r.status, 20],
+    ];
+    const bname = ACC.f.branch
+      ? ((S.branches || []).find((b) => b.id === ACC.f.branch) || { name: ACC.f.branch }).name
+      : 'All branches';
+    saveBlob(
+      xlsxBook([
+        {
+          name: 'Collections due',
+          rows: [cols.map((c) => c[0])].concat(rows.map((r, i) => cols.map((c) => c[1](r, i)))),
+          widths: cols.map((c) => c[2]),
+        },
+        {
+          name: 'About',
+          rows: [
+            ['Lab of Future – instalments to be collected'],
+            ['Branch: ' + bname],
+            ['Due up to ' + dd.to + ' (overdue instalments included), as of ' + dd.today],
+            ['Amount to be paid = what is still open on that instalment (part payments already taken off).'],
+            ['Sandbox / test enrolments are never included.'],
+          ],
+          widths: [100],
+        },
+      ]),
+      'collections-due-to-' + dd.to + (ACC.f.branch ? '-' + ACC.f.branch : '') + '.xlsx',
+    );
+    toast('Collections due exported to Excel', 'ok');
   },
   accExport() {
     if (!ACC.data) return;
@@ -535,6 +712,14 @@ Object.assign(ACT, {
   },
 });
 Object.assign(CHG, {
+  accDueTo(el) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(el.value)) return;
+    const lim = (ACC.due.data && ACC.due.data.limit) || accDueEnd('next'),
+      today = accDueEnd('today');
+    ACC.due.to = el.value < today ? today : el.value > lim ? lim : el.value;
+    ACC.due.preset = '';
+    render();
+  },
   accBranch(el) {
     ACC.f.branch = el.value;
     render();
