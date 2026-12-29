@@ -62,7 +62,13 @@ PAGES.calendar = () => {
   const cells = [];
   for (let i = 0; i < dow; i++) cells.push(null);
   for (let d = 1; d <= dim; d++) cells.push(`${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
-  const dayT = (k) => tasks.filter((t) => dayKey(t.due) === k);
+  // the follow-ups of each day, worked out once (not again for every cell of the month)
+  const byDay = {};
+  tasks.forEach((t) => {
+    const k = dayKey(t.due);
+    (byDay[k] = byDay[k] || []).push(t);
+  });
+  const dayT = (k) => byDay[k] || [];
   const sel = dayT(S.calSel).sort((a, b) => new Date(a.due) - new Date(b.due));
   return (
     ph(
