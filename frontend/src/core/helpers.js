@@ -14,7 +14,13 @@ const esc = (s) =>
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
-const dayKey = (iso) => new Date(iso).toLocaleDateString('en-CA', { timeZone: TZ });
+// One formatter for every call: toLocaleDateString builds a new one each time, which froze the Calendar
+// (thousands of follow-ups × every day of the month) for many seconds
+const DAY_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: TZ });
+const dayKey = (iso) => {
+  const d = new Date(iso);
+  return isNaN(d) ? 'Invalid Date' : DAY_FMT.format(d);
+};
 let TODAY = dayKey(NOW.toISOString());
 // Is a date in this calendar month (ym = YYYY-MM, default the current one)?
 const inMonth = (iso, ym = TODAY.slice(0, 7)) => !!iso && dayKey(iso).startsWith(ym);
