@@ -15,7 +15,7 @@ export type AppEnv = {
 export const staffBranches = (s: { branch?: string; extra?: unknown } | null | undefined): string[] =>
   s ? [...new Set([s.branch, ...(Array.isArray(s.extra) ? s.extra : [])].filter((b): b is string => typeof b === 'string' && !!b))] : [];
 
-export const ALL_ROLES: Role[] = ['Counsellor', 'Centre Administrator', 'Admissions Head', 'Reception', 'Management', 'System Administrator', 'Accounts'];
+export const ALL_ROLES: Role[] = ['Counsellor', 'Centre Administrator', 'Admissions Head', 'Reception', 'Management', 'System Administrator', 'Accounts', 'B2B Sales Head', 'B2B Sales Executive'];
 
 export async function loadUser(repo: Repo, staffId: string): Promise<User | null> {
   const s = await repo.get<any>('staff', staffId);
@@ -24,7 +24,10 @@ export async function loadUser(repo: Repo, staffId: string): Promise<User | null
   const branches = await repo.many<any>('branch');
   // The accounts team works for the whole organisation (payments, invoices and taxes of every branch)
   // "All branches" in Staff & Users: every branch, also ones added later (any role)
-  if (s.allBranches === true || s.role === 'Management' || s.role === 'System Administrator' || s.role === 'Accounts') {
+  if (
+    s.allBranches === true ||
+    ['Management', 'System Administrator', 'Accounts', 'B2B Sales Head'].includes(s.role)
+  ) {
     scope = branches.map((b) => b.id);
   } else if (s.role === 'Counsellor') {
     scope = staffBranches(s); // exactly the branches ticked in Staff & Users
@@ -77,7 +80,12 @@ export async function requireAuth(c: Context<AppEnv>, next: Next) {
 /** Rights that always apply on top of Roles & Permissions: the System Administrator can always reassign counsellors. */
 export const FIXED_PERMS: Record<string, Record<string, string>> = { reassignment: { 'System Administrator': 'VCE' } };
 
+/** B2B (b2b, b2b_quotes, b2b_setup) is only ever for these roles, whatever Roles & Permissions says for others. */
+export const B2B_ROLES = ['Management', 'System Administrator', 'B2B Sales Head', 'B2B Sales Executive'];
+export const b2bLocked = (resource: string, role: string) => resource.startsWith('b2b') && !B2B_ROLES.includes(role);
+
 export function can(perms: Record<string, Record<string, string>>, user: User, resource: string, cap: string): boolean {
+  if (b2bLocked(resource, user.role)) return false;
   return (((perms[resource] || {})[user.role] || '') + (FIXED_PERMS[resource]?.[user.role] || '')).includes(cap);
 }
 

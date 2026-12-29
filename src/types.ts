@@ -93,7 +93,9 @@ export type Role =
   | 'Reception'
   | 'Management'
   | 'System Administrator'
-  | 'Accounts';
+  | 'Accounts'
+  | 'B2B Sales Head'
+  | 'B2B Sales Executive';
 
 export interface User {
   id: string;

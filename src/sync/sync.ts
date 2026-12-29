@@ -17,7 +17,7 @@
 //  • Side effects become real integration jobs (WhatsApp, e-mail, Moodle, ERPNext, Calendar).
 import { Repo, nowIso } from '../lib/db';
 import { COLLECTIONS, SETTINGS_KEYS } from '../lib/indexing';
-import { can, ALL_ROLES, canReviewUnroutedWebsiteLead, staffBranches } from '../lib/auth';
+import { can, ALL_ROLES, b2bLocked, canReviewUnroutedWebsiteLead, staffBranches } from '../lib/auth';
 import type { Env, Job, User } from '../types';
 import { HttpError } from '../types';
 import {
@@ -2039,6 +2039,10 @@ export async function applySync(
         rejected.push({ coll: 'settings', id: 'perms', reason: 'Invalid permission matrix' });
         continue;
       }
+      // B2B rights stay with Management, the System Administrator and the B2B team
+      for (const [res, roles] of Object.entries(doc))
+        if (res.startsWith('b2b'))
+          for (const r of Object.keys(roles as any)) if (b2bLocked(res, r)) (roles as any)[r] = '';
       if (
         !String(doc.configuration?.['System Administrator'] || '').includes('V') ||
         !String(doc.configuration?.['System Administrator'] || '').includes('E')

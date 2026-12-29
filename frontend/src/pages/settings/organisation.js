@@ -321,7 +321,7 @@ CFG.roles = () => {
       )
         .map(
           (res) =>
-            `<tr><td><b>${RES_LABEL[res] || res}</b></td>${ROLES.map((r) => `<td>${CAPS.map((c) => `<span class="pc ${(S.perms[res][r] || '').includes(c[0]) || fixedPerm(res, r, c[0]) ? 'on' : ''}" tabindex="0" title="${c[1]} – ${r}${fixedPerm(res, r, c[0]) ? ' (always on)' : ''}" data-act="permTog" data-res="${res}" data-role="${esc(r)}" data-c="${c[0]}">${c[0]}</span>`).join('')}</td>`).join('')}</tr>`,
+            `<tr><td><b>${RES_LABEL[res] || res}</b></td>${ROLES.map((r) => `<td>${CAPS.map((c) => `<span class="pc ${(S.perms[res][r] || '').includes(c[0]) || fixedPerm(res, r, c[0]) ? 'on' : ''}" tabindex="0"${b2bLocked(res, r) ? ' style="opacity:.35;cursor:not-allowed"' : ''} title="${c[1]} – ${r}${fixedPerm(res, r, c[0]) ? ' (always on)' : b2bLocked(res, r) ? ' (not available for this role)' : ''}" data-act="permTog" data-res="${res}" data-role="${esc(r)}" data-c="${c[0]}">${c[0]}</span>`).join('')}</td>`).join('')}</tr>`,
         )
         .join(
           '',
@@ -350,6 +350,8 @@ CFG.roles = () => {
   );
 };
 ACT.permTog = (d) => {
+  if (b2bLocked(d.res, d.role))
+    return toast('B2B is only for Management, the System Administrator and the B2B sales team', 'warn');
   const cur = S.perms[d.res][d.role];
   if (d.res === 'configuration' && d.role === 'System Administrator' && d.c === 'V') {
     toast('System Administrator keeps configuration access to avoid lock-out', 'warn');

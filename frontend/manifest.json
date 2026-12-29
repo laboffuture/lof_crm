@@ -81,6 +81,7 @@
     "api/live/opp-comms.js",
     "api/live/item-sell.js",
     "api/live/accounts.js",
+    "api/live/b2b.js",
     "api/live/helpdesk.js",
     "api/live/call-dashboard.js",
     "api/start.js"

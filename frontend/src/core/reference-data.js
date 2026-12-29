@@ -8,6 +8,8 @@ const ROLES = [
   'Management',
   'System Administrator',
   'Accounts',
+  'B2B Sales Head',
+  'B2B Sales Executive',
 ];
 // Every new lead starts as "New"; after the first communication staff set Hot / Warm / Cold, so "New" shows
 // exactly which leads have not been spoken to yet. "Lost Lead" replaces "Not Interested" (old records keep it).
