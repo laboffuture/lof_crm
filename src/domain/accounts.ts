@@ -7,6 +7,7 @@
 import type { Repo } from '../lib/db';
 import { inList } from '../lib/auth';
 import { branchGst, r2 } from './core';
+import { instStatus, addMonthsDay } from './terms';
 
 const MAX_ROWS = 20000;
 const isDay = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
@@ -266,4 +267,91 @@ export async function accountsData(repo: Repo, scope: string[], q: AccountsQuery
     sales,
     truncated: pays.length > MAX_ROWS,
   };
+}
+
+// ---- collections due: instalments still to be paid ----------------------------------------------
+/** The furthest the list may look ahead: the last day of next month. */
+export const duesLimit = (today: string) =>
+  new Date(Date.parse(addMonthsDay(today.slice(0, 8) + '01', 2) + 'T12:00:00Z') - 864e5).toISOString().slice(0, 10);
+
+/**
+ * Every instalment not yet paid in full, of active and on-hold enrolments, due on or before `to` (overdue ones
+ * included, whatever their date), worked out exactly like the overdue reminders (terms.ts instStatus).
+ * `to` defaults to today and is never later than the end of next month. Sandbox / test enrolments are left out.
+ */
+export async function accountsDues(repo: Repo, scope: string[], q: { branch?: string; to?: string }, now = new Date()) {
+  const branches = q.branch ? scope.filter((b) => b === q.branch) : scope;
+  const uaeToday = local(now.toISOString(), 240)[0];
+  const limit = duesLimit(uaeToday);
+  const to = isDay(q.to) ? (q.to < uaeToday ? uaeToday : q.to > limit ? limit : q.to) : uaeToday;
+  if (!branches.length) return { today: uaeToday, to, limit, rows: [] };
+  const [allBranches, programs, cfg] = await Promise.all([
+    repo.many<any>('branch'),
+    repo.many<any>('program'),
+    repo.setting<any>('cfg'),
+  ]);
+  const bById = new Map(allBranches.map((b) => [b.id, b])),
+    pName = new Map(programs.map((p) => [p.id, p.name])),
+    terms = new Map<string, any>((cfg?.payTerms || []).map((t: any) => [t.id, t]));
+  const enrs = (
+    await repo.many<any>(
+      'enrollment',
+      `is_test=0 AND branch IN (${inList(branches)}) AND status IN ('Active','On Hold')`,
+      branches,
+    )
+  ).filter((e) => !e.sandboxSource && !e.uatCheckout && !e.uatFlow && +e.total > 0);
+
+  type Due = { e: any; i: any; sch: any[]; k: number; today: string };
+  const due: Due[] = [];
+  for (const e of enrs) {
+    const today = local(now.toISOString(), offMin(e.cur, bById.get(e.branch)))[0];
+    const sch = instStatus(e, terms.get(e.term), today);
+    sch.forEach((i, k) => {
+      if (i.bal > 0.005 && i.st !== 'Closed' && i.due <= to) due.push({ e, i, sch, k, today });
+    });
+  }
+  const stu = new Map<string, any>();
+  const sIds = [...new Set(due.map((d) => d.e.stu).filter(Boolean))] as string[];
+  for (let i = 0; i < sIds.length; i += 90) {
+    const part = sIds.slice(i, i + 90);
+    for (const s of await repo.many<any>('student', `id IN (${inList(part)})`, part)) stu.set(s.id, s);
+  }
+  const rows = due
+    .map(({ e, i, sch, k, today }) => {
+      const s = stu.get(e.stu) || {},
+        p = (s.parents || [])[0] || {},
+        b = bById.get(e.branch);
+      return {
+        key: e.id + '#' + i.n,
+        enrolment: e.id,
+        studentId: e.stu || '',
+        student: `${s.first || ''} ${s.last || ''}`.replace(/\s+/g, ' ').trim() || e.stu || '',
+        parent: p.name || '',
+        mobile: p.mobile || '',
+        branch: e.branch,
+        branchName: b?.name || e.branch,
+        programme: e.prog ? pName.get(e.prog) || e.prog : '',
+        cur: e.cur || b?.cur || 'AED',
+        n: i.n,
+        of: sch.length,
+        due: i.due,
+        amount: r2(i.amt),
+        toPay: r2(i.bal),
+        next: sch[k + 1]?.due || '',
+        totalFee: r2(+e.total || 0),
+        paid: r2(+e.paid || 0),
+        status:
+          (String(i.st).startsWith('Overdue')
+            ? 'Overdue'
+            : i.due === today
+              ? 'Due today'
+              : i.due < today
+                ? 'Due (in grace)'
+                : 'Upcoming') + (i.paid > 0 ? ' (part paid)' : ''),
+        overdue: String(i.st).startsWith('Overdue'),
+        dueNow: i.due <= today,
+      };
+    })
+    .sort((a, b) => a.due.localeCompare(b.due) || a.student.localeCompare(b.student));
+  return { today: uaeToday, to, limit, rows };
 }

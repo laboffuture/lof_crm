@@ -58,7 +58,7 @@ import { loadBillingDoc, invoicePdf, receiptPdf, docFileNames } from '../domain/
 import { importLeads, IMPORT_MAX } from '../domain/lead-import';
 import { exportLeads, bulkUpdateLeads, EXPORT_MAX, UPDATE_MAX } from '../domain/lead-bulk-update';
 import type { CommEntry } from '../domain/lead-comm-log';
-import { accountsData } from '../domain/accounts';
+import { accountsData, accountsDues } from '../domain/accounts';
 
 export const api = new Hono<AppEnv>();
 api.use('*', requireAuth);
@@ -299,6 +299,16 @@ api.get('/accounts', async (c) => {
     to: c.req.query('to'),
     branch: branch || undefined,
   });
+  c.header('cache-control', 'no-store');
+  return c.json(r);
+});
+// Accounts view: instalments to be collected, due up to a day (today … end of next month), overdue ones included
+api.get('/accounts/dues', async (c) => {
+  need(c, 'accounts', 'V');
+  const u = c.get('user'),
+    branch = c.req.query('branch') || '';
+  if (branch && !u.scope.includes(branch)) throw new HttpError(403, 'Outside your branch access');
+  const r = await accountsDues(c.get('repo'), u.scope, { branch: branch || undefined, to: c.req.query('to') });
   c.header('cache-control', 'no-store');
   return c.json(r);
 });
