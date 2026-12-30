@@ -74,7 +74,9 @@ describe('B2B pipeline and quotations', () => {
     expect((await call('POST', `/opps/${opp.id}/stage`, EXEC, { to: 'Discovery' })).status).toBe(200);
     expect((await call('POST', `/opps/${opp.id}/stage`, EXEC, { to: 'Negotiation' })).status).toBe(409);
     expect((await call('POST', `/opps/${opp.id}/stage`, EXEC, { to: 'Lost' })).status).toBe(400);
-    expect((await call('POST', `/opps/${opp.id}/stage`, EXEC, { to: 'Lost', reason: 'Price too high' })).status).toBe(200);
+    expect((await call('POST', `/opps/${opp.id}/stage`, EXEC, { to: 'Lost', reason: 'Price too high' })).status).toBe(
+      200,
+    );
     expect((await doc(t, 'b2b_opp', opp.id)).stage).toBe('Lost');
   });
 
@@ -90,7 +92,9 @@ describe('B2B pipeline and quotations', () => {
     });
     expect(q.status, q.text).toBe(201);
     expect(q.body).toMatchObject({ id: 'QT-26-0001-v1', status: 'Pending approval' });
-    const n = await t.sql<any>("SELECT data FROM docs WHERE type='notification' AND json_extract(data,'$.text') LIKE '%QT-26-0001-v1%'");
+    const n = await t.sql<any>(
+      "SELECT data FROM docs WHERE type='notification' AND json_extract(data,'$.text') LIKE '%QT-26-0001-v1%'",
+    );
     expect(n).toHaveLength(1);
     expect((await call('POST', `/quotes/${q.body.id}/status`, EXEC, { to: 'Approved' })).status).toBe(403);
     expect((await call('POST', `/quotes/${q.body.id}/status`, HEAD, { to: 'Approved' })).status).toBe(200);
@@ -101,14 +105,24 @@ describe('B2B pipeline and quotations', () => {
     expect(o.stage).toBe('Agreement / PO');
     expect(o.value).toBe(76500); // 200 × 450 less 15%, before VAT
     const saved = await doc(t, 'b2b_quote', q.body.id);
-    expect(saved).toMatchObject({ cur: 'AED', tax: 5, decidedBy: 'S11' });
+    expect(saved).toMatchObject({ cur: 'INR', tax: 5, decidedBy: 'S11' }); // B2B is always in INR
   });
 
   it('a revision supersedes the earlier version', async () => {
     const { opp } = await newLead();
-    const q = await call('POST', '/quotes', EXEC, { opp: opp.id, lines: [{ item: 'R5', qty: 100, rate: 75 }], disc: 5, submit: true });
+    const q = await call('POST', '/quotes', EXEC, {
+      opp: opp.id,
+      lines: [{ item: 'R5', qty: 100, rate: 75 }],
+      disc: 5,
+      submit: true,
+    });
     expect(q.body.status).toBe('Approved');
-    const r = await call('POST', '/quotes', EXEC, { rev: q.body.id, lines: [{ item: 'R5', qty: 120, rate: 70 }], disc: 0, submit: true });
+    const r = await call('POST', '/quotes', EXEC, {
+      rev: q.body.id,
+      lines: [{ item: 'R5', qty: 120, rate: 70 }],
+      disc: 0,
+      submit: true,
+    });
     expect(r.body.id).toBe('QT-26-0001-v2');
     expect((await doc(t, 'b2b_quote', q.body.id)).status).toBe('Superseded');
   });
@@ -134,15 +148,28 @@ describe('B2B communication log and day plan', () => {
     expect(p).toMatchObject({ by: 'S10', status: 'Planned', purpose: 'Send the quotation' });
     // only the owner closes it
     expect((await call('PUT', '/plans/' + p.id, HEAD, { status: 'Done', result: 'ok' })).status).toBe(403);
-    expect((await call('PUT', '/plans/' + p.id, EXEC, { status: 'Done', result: 'Quotation sent by e-mail' })).status).toBe(200);
+    expect(
+      (await call('PUT', '/plans/' + p.id, EXEC, { status: 'Done', result: 'Quotation sent by e-mail' })).status,
+    ).toBe(200);
     expect((await call('GET', '', EXEC)).body.acts.filter((a: any) => a.acc === id)).toHaveLength(2);
     // a rescheduled activity gets a new plan entry
     const today = new Date(Date.now() + 4 * 36e5).toISOString().slice(0, 10);
-    const n = await call('POST', '/plans', EXEC, { acc: id, date: today, time: '10:00', type: 'Call', purpose: 'Check decision' });
+    const n = await call('POST', '/plans', EXEC, {
+      acc: id,
+      date: today,
+      time: '10:00',
+      type: 'Call',
+      purpose: 'Check decision',
+    });
     expect(n.status, n.text).toBe(201);
     const later = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10);
-    expect((await call('PUT', '/plans/' + n.body.id, EXEC, { status: 'Rescheduled', result: 'Principal away', date: later })).status).toBe(200);
-    expect((await call('GET', '', EXEC)).body.plans.filter((x: any) => x.date === later && x.status === 'Planned')).toHaveLength(1);
+    expect(
+      (await call('PUT', '/plans/' + n.body.id, EXEC, { status: 'Rescheduled', result: 'Principal away', date: later }))
+        .status,
+    ).toBe(200);
+    expect(
+      (await call('GET', '', EXEC)).body.plans.filter((x: any) => x.date === later && x.status === 'Planned'),
+    ).toHaveLength(1);
   });
 });
 
@@ -155,16 +182,67 @@ describe('B2B setup', () => {
     expect(d.cfg.limit).toBe(20);
     expect(d.team.find((x: any) => x.id === 'S10').target).toBe(450000);
   });
+
+  it('offerings are a master: add, rename, re-price in INR and switch off; only active ones can be quoted', async () => {
+    const get = async () => (await call('GET', '', HEAD)).body.cfg.items;
+    expect((await get()).every((i: any) => i.inr > 0 && i.aed === undefined && i.active === true)).toBe(true);
+    // add
+    expect(
+      (await call('PUT', '/setup', EXEC, { items: [{ name: 'Robotics kit', unit: 'kit', inr: 2500 }] })).status,
+    ).toBe(403);
+    const add = await call('PUT', '/setup', HEAD, { items: [{ name: 'Robotics kit', unit: 'kit', inr: 2500 }] });
+    expect(add.status, add.text).toBe(200);
+    const kit = (await get()).find((i: any) => i.name === 'Robotics kit');
+    expect(kit).toMatchObject({ id: 'R8', unit: 'kit', inr: 2500, active: true });
+    expect((await call('PUT', '/setup', HEAD, { items: [{ name: 'robotics KIT', unit: 'x', inr: 1 }] })).status).toBe(
+      409,
+    );
+    expect((await call('PUT', '/setup', HEAD, { items: [{ name: 'No rate', unit: 'day' }] })).status).toBe(400);
+    // rename and re-price
+    expect(
+      (await call('PUT', '/setup', HEAD, { items: [{ id: 'R8', name: 'Robotics starter kit', inr: 2750 }] })).status,
+    ).toBe(200);
+    expect((await get()).find((i: any) => i.id === 'R8')).toMatchObject({ name: 'Robotics starter kit', inr: 2750 });
+    // quote it, then switch it off: new quotations cannot use it, the existing draft keeps it
+    const { opp } = await newLead();
+    const q = await call('POST', '/quotes', EXEC, {
+      opp: opp.id,
+      lines: [{ item: 'R8', qty: 10, rate: 2750 }],
+      disc: 0,
+    });
+    expect(q.status, q.text).toBe(201);
+    expect((await call('PUT', '/setup', HEAD, { items: [{ id: 'R8', active: false }] })).status).toBe(200);
+    const off = await call('POST', '/quotes', EXEC, {
+      opp: opp.id,
+      lines: [{ item: 'R8', qty: 1, rate: 2750 }],
+      disc: 0,
+    });
+    expect(off.status).toBe(400);
+    const keep = await call('POST', '/quotes', EXEC, {
+      edit: q.body.id,
+      lines: [{ item: 'R8', qty: 12, rate: 2750 }],
+      disc: 0,
+    });
+    expect(keep.status, keep.text).toBe(201);
+    // at least one offering stays active
+    const all = (await get()).map((i: any) => ({ id: i.id, active: false }));
+    expect((await call('PUT', '/setup', HEAD, { items: all })).status).toBe(400);
+  });
 });
 
 describe('B2B is locked to Management, the System Administrator and the B2B team', () => {
   it('a B2B right ticked for another role has no effect, and saving the matrix clears it', async () => {
-    await t.sql("UPDATE settings SET data=json_set(data,'$.b2b.Reception','VCEA','$.b2b.\"Admissions Head\"','V') WHERE key='perms'");
+    await t.sql(
+      "UPDATE settings SET data=json_set(data,'$.b2b.Reception','VCEA','$.b2b.\"Admissions Head\"','V') WHERE key='perms'",
+    );
     expect((await t.call('GET', '/api/v1/b2b', { token: await t.login(USERS.nadia) })).status).toBe(403); // Admissions Head
     const admin = await t.login(USERS.admin);
     const perms = JSON.parse((await t.sql<any>("SELECT data FROM settings WHERE key='perms'"))[0].data);
     perms.reports.Reception = 'V'; // any real change, so the matrix is saved
-    const r = await t.call('PUT', '/api/v1/sync', { token: admin, body: { changes: [], settings: [{ key: 'perms', doc: perms }] } });
+    const r = await t.call('PUT', '/api/v1/sync', {
+      token: admin,
+      body: { changes: [], settings: [{ key: 'perms', doc: perms }] },
+    });
     expect(r.status, r.text).toBe(200);
     const saved = JSON.parse((await t.sql<any>("SELECT data FROM settings WHERE key='perms'"))[0].data);
     expect(saved.b2b.Reception).toBe('');
