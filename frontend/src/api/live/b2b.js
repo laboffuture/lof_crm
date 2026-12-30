@@ -168,13 +168,25 @@
     opp = (id) => B().opps.find((o) => o.id === id),
     quo = (id) => B().quotes.find((q) => q.id === id);
   const prob = (s) => (B().stages.find((x) => x.n === s) || { p: 0 }).p;
-  const cur = (a) => (a.country === 'UAE' ? 'AED' : 'INR');
+  const cur = () => 'INR'; // B2B is priced in Indian rupees (accounts in every country)
+  /** An amount in INR (quotations saved before everything was in INR may be in AED). */
+  const inrOf = (v, c) => (!c || c === 'INR' ? +v || 0 : ((+v || 0) * (S.fx[c] || 1)) / (S.fx.INR || 1));
+  /** Active offerings: the ones that can be picked for an opportunity or a quotation line. */
+  const offers = () => B().items.filter((i) => i.active !== false);
+  const taxName = (a) => (a && a.country === 'UAE' ? 'VAT' : 'GST');
   const vis = () => B().opps.filter((o) => B().acc.some((a) => a.id === o.acc));
   const isOpen = (o) => o.stage !== WON && o.stage !== LOS;
-  const aed = (o) => toAED(o.value, cur(acc(o.acc)));
+  const aed = (o) => +o.value || 0; // opportunity values are in INR
   const sum = (a, f) => a.reduce((x, y) => x + f(y), 0);
   const short = (v) =>
-    'AED ' + (v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e3 ? Math.round(v / 1e3) + 'k' : Math.round(v));
+    '₹ ' +
+    (v >= 1e7
+      ? (v / 1e7).toFixed(2) + ' Cr'
+      : v >= 1e5
+        ? (v / 1e5).toFixed(2) + ' L'
+        : v >= 1e3
+          ? Math.round(v / 1e3) + 'k'
+          : Math.round(v));
   const idle = (o) => Math.floor((NOW - new Date(o.last)) / 864e5);
   const stalled = (o) => isOpen(o) && idle(o) >= 14;
   const late = (o) => o.nextAt && new Date(o.nextAt) < NOW;
@@ -246,7 +258,7 @@
     return `<div class="bars">${items
       .map(
         (i) =>
-          `<div class="bar" style="grid-template-columns:minmax(0,38%) 1fr 92px"><span class="lb">${esc(i.l)}</span><div class="tr"><i style="width:${(i.v / mx) * 100}%;background:${color}"></i></div><span class="vl">${i.v}${i.val != null ? ' · ' + short(i.val).replace('AED ', '') : ''}</span></div>`,
+          `<div class="bar" style="grid-template-columns:minmax(0,38%) 1fr 92px"><span class="lb">${esc(i.l)}</span><div class="tr"><i style="width:${(i.v / mx) * 100}%;background:${color}"></i></div><span class="vl">${i.v}${i.val != null ? ' · ' + short(i.val).replace('₹ ', '') : ''}</span></div>`,
       )
       .join('')}</div>`;
   }
@@ -379,7 +391,7 @@
     return (
       ph(
         exec ? 'My B2B dashboard' : 'B2B Sales dashboard',
-        exec ? 'Your accounts only. Values in AED.' : 'Schools and organisations only. Values in AED.',
+        exec ? 'Your accounts only. Values in INR.' : 'Schools and organisations only. Values in INR.',
         act,
       ) +
       kp +
@@ -640,7 +652,12 @@
         a
           ? ''
           : `<div class="sec">Primary contact</div>${F('Name', 'cn', { req: 1 })}${F('Designation', 'cr', { req: 1 })}${F('Phone', 'cph', { req: 1 })}${F('E-mail', 'cem', { t: 'email' })}`
-      }<div class="sec">Opportunity</div>${F('Offering', 'offer', { opts: B().items.map((i) => i.name), v: o ? o.offer : (B().items[0] || {}).name })}${F('Estimated value (AED for UAE, INR for India)', 'value', { t: 'number', min: 0, v: o ? o.value : '', req: 1 })}${F('Next action', 'next', { v: o ? o.next : 'Book an introduction meeting', full: 1 })}</div>`,
+      }<div class="sec">Opportunity</div>${F('Offering', 'offer', {
+        opts: offers()
+          .map((i) => i.name)
+          .concat(o && !offers().some((i) => i.name === o.offer) ? [o.offer] : []),
+        v: o ? o.offer : (offers()[0] || {}).name,
+      })}${F('Estimated value (INR)', 'value', { t: 'number', min: 0, v: o ? o.value : '', req: 1 })}${F('Next action', 'next', { v: o ? o.next : 'Book an introduction meeting', full: 1 })}</div>`,
     };
   };
   SUB.bForm = (d, f) => {
@@ -752,7 +769,7 @@
         F('Attended by (LOF)', 'lof', { v: v.lof == null ? me().name : v.lof }) +
         (t === 'Client meeting' ? F('Meeting mode', 'mode', { opts: ['In person', 'Online'], v: v.mode }) : '') +
         (t === 'Demo'
-          ? F('Programme demonstrated', 'prog', { opts: B().items.map((i) => i.name), v: v.prog || o.offer }) +
+          ? F('Programme demonstrated', 'prog', { opts: offers().map((i) => i.name), v: v.prog || o.offer }) +
             F('Number who attended', 'aud', { t: 'number', min: 0, v: v.aud })
           : '');
     const outs = ip ? IP_OUTS : OUTS;
@@ -1013,7 +1030,7 @@
     return [
       { h: 'Quotation', f: (q) => `<span class="mono" style="white-space:nowrap">${q.id}</span>`, s: (q) => q.id },
       { h: 'Date', f: (q) => fD(q.date), s: (q) => q.date },
-      { h: 'Total incl. tax', f: (q) => money(totals(q).total, q.cur), r: 1, s: (q) => toAED(totals(q).total, q.cur) },
+      { h: 'Total incl. tax', f: (q) => money(totals(q).total, q.cur), r: 1, s: (q) => inrOf(totals(q).total, q.cur) },
       { h: 'Discount', f: (q) => q.disc + '%', r: 1 },
       { h: 'Status', f: (q) => bdg(q.status, qK(q.status)) },
     ];
@@ -1040,7 +1057,7 @@
           kpi(
             s,
             n(s).length,
-            short(sum(n(s), (q) => toAED(totals(q).total, q.cur))),
+            short(sum(n(s), (q) => inrOf(totals(q).total, q.cur))),
             '',
             s === 'Pending approval' && n(s).length ? 'warn' : '',
           ),
@@ -1057,7 +1074,7 @@
   ACT.bQNew = (d) => {
     const o = opp(d.id),
       a = acc(o.acc),
-      it = B().items.find((i) => i.name === o.offer) || B().items[0];
+      it = offers().find((i) => i.name === o.offer) || offers()[0];
     B().draft = {
       opp: o.id,
       acc: a.id,
@@ -1069,7 +1086,7 @@
           name: it.name,
           unit: it.unit,
           qty: /student/.test(it.unit) ? a.students || 1 : 1,
-          rate: cur(a) === 'AED' ? it.aed : it.inr,
+          rate: it.inr,
         },
       ],
       disc: 0,
@@ -1093,7 +1110,7 @@
     return (
       ph(
         (d.rev ? 'Revise ' : d.edit ? 'Edit ' : 'New ') + 'quotation',
-        esc(a.name) + ' · ' + d.cur + ' · ' + (d.cur === 'AED' ? 'VAT ' : 'GST ') + d.tax + '%',
+        esc(a.name) + ' · ' + d.cur + ' · ' + taxName(a) + ' ' + d.tax + '%',
         `<button class="btn" data-act="bQCancel">Cancel</button><button class="btn" data-act="bQSave">Save draft</button><button class="btn primary" data-act="bQSubmit">${over ? 'Submit for approval' : 'Save as approved'}</button>`,
       ) +
       card(
@@ -1102,7 +1119,8 @@
           .map(
             (l, i) =>
               `<tr><td><select class="fi" data-change="bQL" data-i="${i}" data-k="item" id="q_item${i}" aria-label="Offering">${B()
-                .items.map(
+                .items.filter((x) => x.active !== false || x.id === l.item)
+                .map(
                   (x) => `<option value="${x.id}"${x.id === l.item ? ' selected' : ''}>${esc(x.name)}</option>`,
                 )
                 .join(
@@ -1140,7 +1158,7 @@
           ['Subtotal', money(t.sub, d.cur)],
           ['Discount', money(t.d, d.cur)],
           ['Net', money(t.net, d.cur)],
-          [(d.cur === 'AED' ? 'VAT ' : 'GST ') + d.tax + '%', money(t.tax, d.cur)],
+          [taxName(a) + ' ' + d.tax + '%', money(t.tax, d.cur)],
           ['Total', `<b style="font-size:17px">${money(t.total, d.cur)}</b>`],
         ]),
       )}</div>`
@@ -1152,7 +1170,7 @@
       k = el.dataset.k;
     if (k === 'item') {
       const it = B().items.find((x) => x.id === el.value);
-      Object.assign(l, { item: it.id, name: it.name, unit: it.unit, rate: d.cur === 'AED' ? it.aed : it.inr });
+      Object.assign(l, { item: it.id, name: it.name, unit: it.unit, rate: it.inr });
     } else l[k] = Math.max(0, +el.value || 0);
     setTimeout(render, 0);
   };
@@ -1169,8 +1187,8 @@
   };
   ACT.bQAdd = () => {
     const d = B().draft,
-      it = B().items[0];
-    d.lines.push({ item: it.id, name: it.name, unit: it.unit, qty: 1, rate: d.cur === 'AED' ? it.aed : it.inr });
+      it = offers()[0];
+    d.lines.push({ item: it.id, name: it.name, unit: it.unit, qty: 1, rate: it.inr });
     render();
   };
   ACT.bQDel = (d) => {
@@ -1233,8 +1251,8 @@
     const a = acc(q.acc),
       t = totals(q),
       c = a.contacts[0] || {},
-      tx = q.cur === 'AED' ? 'VAT' : 'GST';
-    return `<div class="inv"><div class="ih"><div><div class="ico2">LOF</div><b class="in">Lab of Future</b><div>${q.cur === 'AED' ? 'Dubai, United Arab Emirates' : 'India'}</div></div><div class="it2"><div class="ttl">QUOTATION</div><div class="mono"><b>${q.id}</b></div><div>Date: ${fD(q.date)}</div><div>Valid for ${q.valid} days</div></div></div><div class="ib"><div><div class="lab2">To</div><b>${esc(a.name)}</b><div>${esc(a.city)}, ${esc(a.country)}</div><div>Attn: ${esc(c.n || '')}${c.r ? ', ' + esc(c.r) : ''}</div></div><div><div class="lab2">Prepared by</div><b>${esc(who(q.by))}</b>${q.decidedBy ? `<div class="muted xs">Approved by ${esc(who(q.decidedBy))}</div>` : ''}</div></div><table class="it3"><thead><tr><th>#</th><th>Offering</th><th>Unit</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead><tbody>${q.lines
+      tx = taxName(a);
+    return `<div class="inv"><div class="ih"><div><div class="ico2">LOF</div><b class="in">Lab of Future</b><div>${a.country === 'UAE' ? 'Dubai, United Arab Emirates' : 'India'}</div></div><div class="it2"><div class="ttl">QUOTATION</div><div class="mono"><b>${q.id}</b></div><div>Date: ${fD(q.date)}</div><div>Valid for ${q.valid} days</div></div></div><div class="ib"><div><div class="lab2">To</div><b>${esc(a.name)}</b><div>${esc(a.city)}, ${esc(a.country)}</div><div>Attn: ${esc(c.n || '')}${c.r ? ', ' + esc(c.r) : ''}</div></div><div><div class="lab2">Prepared by</div><b>${esc(who(q.by))}</b>${q.decidedBy ? `<div class="muted xs">Approved by ${esc(who(q.decidedBy))}</div>` : ''}</div></div><table class="it3"><thead><tr><th>#</th><th>Offering</th><th>Unit</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead><tbody>${q.lines
       .map(
         (l, i) =>
           `<tr><td>${i + 1}</td><td>${esc(l.name)}</td><td>${esc(l.unit)}</td><td class="r">${l.qty}</td><td class="r">${money(l.rate, q.cur)}</td><td class="r">${money(l.qty * l.rate, q.cur)}</td></tr>`,
@@ -1322,9 +1340,17 @@
       num = (k, i, v) =>
         E
           ? `<input class="fi" type="number" min="0" data-change="bSet" data-k="${k}" data-i="${i}" id="s_${k}${i}" value="${v}" style="width:110px;text-align:right" aria-label="${k}">`
-          : v;
+          : v,
+      txtIn = (k, i, v, w) =>
+        E
+          ? `<input class="fi" data-change="bSet" data-k="${k}" data-i="${i}" id="s_${k}${i}" value="${esc(v)}" style="width:${w}px" maxlength="${k === 'name' ? 80 : 40}" aria-label="${k}">`
+          : esc(v);
     return (
-      ph('B2B stages, categories & rate card', E ? 'Changes are saved immediately.' : 'View only') +
+      ph(
+        'B2B stages, categories & offerings',
+        E ? 'Changes are saved immediately. Rates are in INR.' : 'View only',
+        E ? `<button class="btn primary" data-act="bOfferNew">${ic('plus')} Add offering</button>` : '',
+      ) +
       `<div class="grid g2">${card(
         'Pipeline stages',
         table(
@@ -1354,22 +1380,29 @@
       .map((s) => `<span class="chip">${esc(s)}</span>`)
       .join('')}</div>`,
   )}
-  ${card(
-    'Rate card',
+  ${card('Quotation rules', `<div class="row">Discount above ${num('limit', 0, B().limit)} % needs Sales Head approval. VAT ${(B().cfg.tax || {}).UAE}% (UAE) · GST ${(B().cfg.tax || {}).India}% (India).</div>`)}</div><div style="margin-top:14px">${card(
+    'Offerings & rate card (INR)',
     table(
       'b2bRc',
       [
-        { h: 'Offering', f: (i) => esc(i.name) },
-        { h: 'Unit', f: (i) => esc(i.unit) },
-        { h: 'AED', f: (i) => num('aed', B().items.indexOf(i), i.aed), r: 1 },
-        { h: 'INR', f: (i) => num('inr', B().items.indexOf(i), i.inr), r: 1 },
+        { h: 'Offering', f: (i) => txtIn('name', B().items.indexOf(i), i.name, 320) },
+        { h: 'Unit', f: (i) => txtIn('unit', B().items.indexOf(i), i.unit, 180) },
+        { h: 'Rate (₹)', f: (i) => num('inr', B().items.indexOf(i), i.inr), r: 1 },
+        {
+          h: 'Active',
+          f: (i) =>
+            E
+              ? `<label class="row sm"><input type="checkbox" data-change="bOfferOn" data-id="${esc(i.id)}"${i.active !== false ? ' checked' : ''} aria-label="Active – ${esc(i.name)}"> ${i.active !== false ? 'Yes' : 'No'}</label>`
+              : i.active !== false
+                ? bdg('Active', 'ok')
+                : bdg('Off', 'neutral'),
+        },
       ],
       B().items,
-      { all: 1, flt: 0 },
+      { all: 1, flt: 0, et: 'No offerings yet' },
     ),
     { np: 1 },
-  )}
-  ${card('Quotation rules', `<div class="row">Discount above ${num('limit', 0, B().limit)} % needs Sales Head approval. VAT ${(B().cfg.tax || {}).UAE}% (UAE) · GST ${(B().cfg.tax || {}).India}% (India).</div>`)}</div><div class="grid g2" style="margin-top:14px">${card(
+  )}</div><div class="grid g2" style="margin-top:14px">${card(
     'B2B team and reporting line',
     table(
       'b2bTm',
@@ -1388,7 +1421,7 @@
               : 'Management',
         },
         {
-          h: 'Yearly target (AED)',
+          h: 'Yearly target (INR)',
           f: (s) =>
             s.role === EXEC
               ? E
@@ -1435,7 +1468,7 @@
   CHG.bSet = (el) => {
     const k = el.dataset.k,
       i = +el.dataset.i,
-      v = Math.max(0, +el.value || 0);
+      v = k === 'name' || k === 'unit' ? el.value.trim() : Math.max(0, +el.value || 0);
     const body =
       k === 'p'
         ? { stages: [{ n: B().stages[i].n, p: Math.min(100, v) }] }
@@ -1443,6 +1476,20 @@
           ? { limit: v }
           : { items: [{ id: B().items[i].id, [k]: v }] };
     send('PUT', '/setup', body, 'Saved').catch(() => {});
+  };
+  CHG.bOfferOn = (el) => {
+    send('PUT', '/setup', { items: [{ id: el.dataset.id, active: el.checked }] }, el.checked ? 'Offering switched on' : 'Offering switched off').catch(() => {});
+  };
+  ACT.bOfferNew = () => openModal('bOffer', {});
+  MODALS.bOffer = () => ({
+    title: 'Add offering',
+    form: 'bOffer',
+    ok: 'Add',
+    body: `<div class="fgrid">${F('Offering', 'name', { req: 1, full: 1 })}${F('Unit (e.g. student / term, day, event)', 'unit', { req: 1 })}${F('Rate (₹)', 'inr', { t: 'number', min: 0, req: 1 })}</div><p class="muted xs">The new offering can be chosen at once for opportunities and quotation lines. Switch it off in the list to stop offering it – quotations that already have it stay as they are.</p>`,
+  });
+  SUB.bOffer = (d, f) => {
+    if (!need(f, d, ['name', 'unit', 'inr'])) return;
+    send('PUT', '/setup', { items: [{ name: d.name, unit: d.unit, inr: +d.inr }] }, 'Offering added', () => closeModal()).catch(() => {});
   };
   CHG.bTgt = (el) => {
     send('PUT', '/setup', { targets: { [el.dataset.id]: Math.max(0, +el.value || 0) } }, 'Target saved').catch(

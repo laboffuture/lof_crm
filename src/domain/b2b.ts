@@ -45,7 +45,7 @@ const COUNTRIES = ['UAE', 'India'];
 
 export function defaultCfg() {
   const st = (n: string, p: number, gate: string) => ({ n, p, gate });
-  const it = (id: string, name: string, unit: string, aed: number, inr: number) => ({ id, name, unit, aed, inr });
+  const it = (id: string, name: string, unit: string, inr: number) => ({ id, name, unit, inr, active: true });
   return {
     stages: [
       st('Prospect', 10, 'Organisation and one contact captured'),
@@ -59,24 +59,34 @@ export function defaultCfg() {
       st(LOST, 0, 'Reason is mandatory'),
     ],
     items: [
-      it('R1', 'In-school STEM programme', 'student / term', 450, 3500),
-      it('R2', 'Curriculum integration & lesson plans', 'grade / year', 12000, 90000),
-      it('R3', 'STEM / space lab set-up', 'lab (one-time)', 85000, 900000),
-      it('R4', 'Lab on Wheels visit', 'day', 4500, 35000),
-      it('R5', 'Themed workshop', 'student / session', 75, 500),
-      it('R6', 'Teacher training', 'batch (up to 20)', 6000, 45000),
-      it('R7', 'Competition & space challenge', 'event', 15000, 120000),
+      it('R1', 'In-school STEM programme', 'student / term', 3500),
+      it('R2', 'Curriculum integration & lesson plans', 'grade / year', 90000),
+      it('R3', 'STEM / space lab set-up', 'lab (one-time)', 900000),
+      it('R4', 'Lab on Wheels visit', 'day', 35000),
+      it('R5', 'Themed workshop', 'student / session', 500),
+      it('R6', 'Teacher training', 'batch (up to 20)', 45000),
+      it('R7', 'Competition & space challenge', 'event', 120000),
     ],
     limit: 10, // discount % above which the Sales Head approves the quotation
     tax: { UAE: 5, India: 18 } as Record<string, number>, // VAT / GST on quotations
-    targets: {} as Record<string, number>, // executive id → yearly target (AED)
+    targets: {} as Record<string, number>, // executive id → yearly target (INR)
   };
 }
 export async function b2bCfg(repo: Repo) {
   const s = await repo.setting<any>('b2b');
   const d = defaultCfg();
-  return { ...d, ...(s || {}), targets: { ...(s?.targets || {}) }, tax: { ...d.tax, ...(s?.tax || {}) } };
+  const c = { ...d, ...(s || {}), targets: { ...(s?.targets || {}) }, tax: { ...d.tax, ...(s?.tax || {}) } };
+  c.items = (Array.isArray(c.items) && c.items.length ? c.items : d.items).map((i: any) => ({
+    id: String(i.id),
+    name: String(i.name || ''),
+    unit: String(i.unit || ''),
+    inr: r2(+i.inr || 0),
+    active: i.active !== false,
+  }));
+  return c;
 }
+/** Offerings that can be chosen for new opportunities and quotation lines. */
+export const activeItems = (cfg: any) => cfg.items.filter((i: any) => i.active);
 
 // ---------------------------------------------------------------------------------------------- access
 const txt = (v: unknown, max = 200) =>
@@ -182,7 +192,7 @@ export async function createAccount(x: B2BCtx, b: any) {
   const staff = await b2bStaff(repo);
   const owner = isExec(user) ? user.id : staff.some((s) => s.id === b.owner) ? b.owner : user.id;
   const cfg = await b2bCfg(repo);
-  const offer = cfg.items.some((i: any) => i.name === b.offer) ? b.offer : cfg.items[0].name;
+  const offer = activeItems(cfg).some((i: any) => i.name === b.offer) ? b.offer : activeItems(cfg)[0].name;
   const id = 'BA-' + String(await repo.next('b2b_acc')).padStart(3, '0');
   const a = {
     id,
@@ -247,7 +257,7 @@ export async function updateAccount(x: B2BCtx, id: string, b: any) {
     a.owner = to.id;
     o.owner = to.id;
   }
-  if (cfg.items.some((i: any) => i.name === b.offer) && b.offer !== o.offer) {
+  if (activeItems(cfg).some((i: any) => i.name === b.offer) && b.offer !== o.offer) {
     o.offer = b.offer;
     o.title = b.offer + ' – AY ' + (new Date().getFullYear() + 1);
   }
@@ -480,8 +490,9 @@ export async function saveQuote(x: B2BCtx, b: any) {
   if (!o) throw new HttpError(404, 'Opportunity not found');
   const a = await visibleAcc(x, o.acc);
   if (o.stage === WON || o.stage === LOST) throw new HttpError(409, `This opportunity is already ${o.stage}`);
+  const had = new Set([...(q?.lines || []), ...(rev?.lines || [])].map((l: any) => l.item));
   const lines = (Array.isArray(b.lines) ? b.lines : []).slice(0, 30).map((l: any) => {
-    const it = cfg.items.find((i: any) => i.id === l?.item);
+    const it = cfg.items.find((i: any) => i.id === l?.item && (i.active || had.has(i.id)));
     if (!it) throw new HttpError(400, 'Choose an offering for every line');
     const qty = Number(l.qty),
       rate = Number(l.rate);
@@ -516,7 +527,7 @@ export async function saveQuote(x: B2BCtx, b: any) {
       ver,
       opp: o.id,
       acc: a.id,
-      cur: a.country === 'UAE' ? 'AED' : 'INR',
+      cur: 'INR', // B2B quotations are always in Indian rupees
       tax: +cfg.tax[a.country] || 0,
       by: user.id,
       ...fields,
@@ -599,17 +610,41 @@ export async function updateSetup(x: B2BCtx, b: any) {
         s.p = Math.round(p);
       }
     }
-  if (Array.isArray(b.items))
-    for (const it of cfg.items as any[]) {
-      const n = b.items.find((z: any) => z && z.id === it.id);
-      if (!n) continue;
-      for (const k of ['aed', 'inr']) {
-        if (n[k] == null) continue;
-        const v = Number(n[k]);
-        if (!(v > 0 && v < 1e9)) throw new HttpError(400, 'Rates must be above zero');
-        it[k] = r2(v);
+  if (Array.isArray(b.items)) {
+    const rate = (v: unknown) => {
+      const n = Number(v);
+      if (!(n > 0 && n < 1e9)) throw new HttpError(400, 'The rate must be above zero');
+      return r2(n);
+    };
+    for (const n of b.items.slice(0, 50)) {
+      if (!n || typeof n !== 'object') continue;
+      let it: any = n.id ? (cfg.items as any[]).find((i) => i.id === n.id) : null;
+      if (n.id && !it) throw new HttpError(404, 'Offering not found');
+      if (!it) {
+        // a new offering: name, unit and rate are all needed
+        if (!txt(n.name, 80) || !txt(n.unit, 40) || n.inr == null)
+          throw new HttpError(400, 'Enter the offering, its unit and its rate');
+        const max = Math.max(0, ...(cfg.items as any[]).map((i) => +String(i.id).replace(/\D/g, '') || 0));
+        it = { id: 'R' + (max + 1), name: '', unit: '', inr: 0, active: true };
+        cfg.items.push(it);
       }
+      if (n.name != null) {
+        const name = txt(n.name, 80);
+        if (!name) throw new HttpError(400, 'Enter the name of the offering');
+        if ((cfg.items as any[]).some((i) => i !== it && i.name.toLowerCase() === name.toLowerCase()))
+          throw new HttpError(409, 'There is already an offering with this name');
+        it.name = name;
+      }
+      if (n.unit != null) {
+        const unit = txt(n.unit, 40);
+        if (!unit) throw new HttpError(400, 'Enter the unit (for example student / term)');
+        it.unit = unit;
+      }
+      if (n.inr != null) it.inr = rate(n.inr);
+      if (n.active != null) it.active = n.active === true;
     }
+    if (!activeItems(cfg).length) throw new HttpError(400, 'Keep at least one offering active');
+  }
   if (b.limit != null) {
     const v = Number(b.limit);
     if (!(v >= 0 && v <= 100)) throw new HttpError(400, 'The discount limit must be 0 to 100%');
@@ -625,6 +660,6 @@ export async function updateSetup(x: B2BCtx, b: any) {
     }
   }
   await repo.putSetting('b2b', cfg);
-  await addAudit(repo, 'B2B setup changed', 'B2B', 'stages, rate card, discount limit or targets');
+  await addAudit(repo, 'B2B setup changed', 'B2B', 'stages, offerings & rates, discount limit or targets');
   return { ok: true };
 }
