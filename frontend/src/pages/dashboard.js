@@ -66,11 +66,16 @@ function pageDashboard() {
   const open = base.filter((l) => l.status === 'Open');
   const endToday = new Date(BASE + 864e5).getTime();
   const pt = tasks.filter((t) => t.status === 'Pending');
+  // Admissions and revenue follow the dashboard's date range (they used to be the calendar month only, so they
+  // dropped to 0 on the 1st of every month). An enrolment's day counts from midday UAE time, as in Reports.
+  const rangeName =
+    { 1: 'Today', 7: 'Last 7 days', 30: 'Last 30 days', month: 'This month', all: 'All time' }[F.range] || 'This month';
+  const inPeriod = (iso) => !!iso && inRange(iso, F.range || 'month');
   const enrM = S.enr.filter(
     (e) =>
       !e.sandboxSource &&
       inScope(e.branch) &&
-      inMonth(e.date) &&
+      inPeriod(/^\d{4}-\d{2}-\d{2}$/.test(e.date || '') ? e.date + 'T12:00:00+04:00' : e.date) &&
       (!F.branch || e.branch === F.branch) &&
       (role !== 'Counsellor' || (e.opp && oppById(e.opp) && oppById(e.opp).cslr === u.id)),
   );
@@ -84,7 +89,7 @@ function pageDashboard() {
     .forEach((c) => (revM[c] = 0));
   S.pay
     .filter(
-      (p) => p.status !== 'Cancelled' && inScope(p.branch) && inMonth(p.at) && (!F.branch || p.branch === F.branch),
+      (p) => p.status !== 'Cancelled' && inScope(p.branch) && inPeriod(p.at) && (!F.branch || p.branch === F.branch),
     )
     .forEach((p) => {
       const c = p.cur || 'AED';
@@ -161,7 +166,7 @@ function pageDashboard() {
         'Opportunity + Admission Decision',
         goA('opps'),
       ),
-    admissions: () => kpi('Admissions completed', enrM.length, 'This month', goA('enrollments')),
+    admissions: () => kpi('Admissions completed', enrM.length, rangeName, goA('enrollments')),
     revenue: () =>
       kpi(
         'Revenue collected',
@@ -171,7 +176,7 @@ function pageDashboard() {
               `<span class="kpi-cur"><small>${esc(c)}</small> ${Math.round(v).toLocaleString('en-US')}</span>`,
           )
           .join('') || '0',
-        'This month',
+        rangeName,
         goA('payRecords'),
       ),
     discPending: () => {
