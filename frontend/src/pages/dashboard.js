@@ -408,7 +408,8 @@ function pageDashboard() {
     ph(
       'CRM Dashboard',
       `Signed in as <b>${esc(u.name)}</b> · ${esc(role)} · ${myScope().length > 1 ? 'all permitted branches' : esc(branchName(myScope()[0]))}`,
-      `<button class="btn primary" data-act="openNewLead">${ic('plus')} New lead</button>`,
+      // New leads are added from the Leads screen (its own New lead button), not from the dashboard
+      '',
     ) +
     simBanner() +
     filters +
