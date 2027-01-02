@@ -71,11 +71,12 @@ function pageDashboard() {
   const rangeName =
     { 1: 'Today', 7: 'Last 7 days', 30: 'Last 30 days', month: 'This month', all: 'All time' }[F.range] || 'This month';
   const inPeriod = (iso) => !!iso && inRange(iso, F.range || 'month');
+  const enrDay = (e) => (/^\d{4}-\d{2}-\d{2}$/.test(e.date || '') ? e.date + 'T12:00:00+04:00' : e.date);
   const enrM = S.enr.filter(
     (e) =>
       !e.sandboxSource &&
       inScope(e.branch) &&
-      inPeriod(/^\d{4}-\d{2}-\d{2}$/.test(e.date || '') ? e.date + 'T12:00:00+04:00' : e.date) &&
+      inPeriod(enrDay(e)) &&
       (!F.branch || e.branch === F.branch) &&
       (role !== 'Counsellor' || (e.opp && oppById(e.opp) && oppById(e.opp).cslr === u.id)),
   );
@@ -272,7 +273,7 @@ function pageDashboard() {
            .join('')}</select>`
        : ''
    }
-   <span class="muted xs" style="margin-left:auto">Date range applies to charts. KPI cards show live status.</span></div></div>`;
+   <span class="muted xs" style="margin-left:auto">Date range applies to charts, revenue, admissions and branch performance. Other cards show live status.</span></div></div>`;
   const reach = (l, n) => LSTAGES.indexOf(l.stage) >= n || l.status === 'Converted';
   const ff = fl.length ? fl : [];
   const oppE = S.opps.filter((o) => o.stage === 'Enrolled' && ff.find((l) => l.id === o.lead)).length;
@@ -304,27 +305,33 @@ function pageDashboard() {
     })),
   );
   const brs = optBranches().filter((b) => !F.branch || b[0] === F.branch);
-  const paidIn = (br) =>
-    S.pay
-      .filter((p) => p.status !== 'Cancelled' && p.branch === br && inMonth(p.at))
-      .reduce((a, p) => a + toAED(p.amt, p.cur), 0);
+  // Branch performance follows the dashboard's date range too (like Revenue collected and Admissions completed);
+  // what a branch collected is shown in that branch's own currency
+  const brCur = (br) => (S.branches.find((x) => x.id === br) || {}).cur || 'AED';
+  const admIn = (br) => S.enr.filter((e) => !e.sandboxSource && e.branch === br && inPeriod(enrDay(e))).length;
+  const paidIn = (br) => {
+    const c = brCur(br);
+    return S.pay
+      .filter((p) => p.status !== 'Cancelled' && p.branch === br && inPeriod(p.at))
+      .reduce((a, p) => a + ((p.cur || c) === c ? p.amt : toAED(p.amt, p.cur) / (S.fx[c] || 1)), 0);
+  };
   // Branch performance shows operating branches only (and a planned or closed one that still had admissions or
-  // payments this month); a branch picked in the filter is always shown
+  // payments in the period); a branch picked in the filter is always shown
   const brOn = brs.filter((b) => {
     if (F.branch) return true;
     const br = S.branches.find((x) => x.id === b[0]) || {};
-    return (!br.archived && (br.status || 'Operating') === 'Operating') || admissionsIn(b[0]) > 0 || paidIn(b[0]) > 0;
+    return (!br.archived && (br.status || 'Operating') === 'Operating') || admIn(b[0]) > 0 || paidIn(b[0]) > 0;
   });
   const brPerf = bars(
     brOn
       .map((b) => ({
         l: b[1] + ' – admissions',
-        v: admissionsIn(b[0]),
+        v: admIn(b[0]),
         go: goA('enrollments'),
       }))
       .concat(
         brOn.map((b) => ({
-          l: b[1] + ' – collected (AED k)',
+          l: b[1] + ' – collected (' + brCur(b[0]) + ' k)',
           v: Math.round(paidIn(b[0]) / 100) / 10,
           c: 'var(--c2)',
         })),
@@ -405,7 +412,7 @@ function pageDashboard() {
     ) +
     simBanner() +
     filters +
-    `<div class="kpis">${SETS[role].map((k) => K[k]()).join('')}</div><div class="grid g2">${show.fun ? card('Lead funnel', fun) : ''}${show.temp ? card('Lead temperature', temp) : ''}${mine}${show.fu ? card('Follow-up task status', fut) : ''}${show.br ? card('Branch performance – this month', brPerf) : ''}${show.tva ? card('Monthly target vs achievement', tva) : ''}${show.src ? card('Lead source performance', srcP) : ''}${show.conv ? card('Counsellor conversion rate', conv) : ''}</div>`
+    `<div class="kpis">${SETS[role].map((k) => K[k]()).join('')}</div><div class="grid g2">${show.fun ? card('Lead funnel', fun) : ''}${show.temp ? card('Lead temperature', temp) : ''}${mine}${show.fu ? card('Follow-up task status', fut) : ''}${show.br ? card('Branch performance – ' + rangeName.toLowerCase(), brPerf) : ''}${show.tva ? card('Monthly target vs achievement', tva) : ''}${show.src ? card('Lead source performance', srcP) : ''}${show.conv ? card('Counsellor conversion rate', conv) : ''}</div>`
   );
 }
 PAGES.dashboard = pageDashboard;
